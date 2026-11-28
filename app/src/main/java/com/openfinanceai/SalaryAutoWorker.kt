@@ -40,7 +40,7 @@ class SalaryAutoWorker(appContext: Context, params: WorkerParameters) : Coroutin
                     // the configured estimate. Avoid recording the same payday twice.
                     val isSalaryCredit = existing.optBoolean("income", false) &&
                         (existing.optString("category").equals("Salary", true) ||
-                            Regex("""(?i)\\b(salary|payroll|wages)\\b""").containsMatchIn(existing.optString("title")))
+                            Regex("""(?i)\b(salary|payroll|wages)\b""").containsMatchIn(existing.optString("title")))
                     val existingDate = runCatching { LocalDate.parse(existing.optString("date")) }.getOrNull()
                     if (isSalaryCredit && existingDate != null && YearMonth.from(existingDate) == month) {
                         return@synchronized
