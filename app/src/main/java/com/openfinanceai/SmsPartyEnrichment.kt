@@ -115,8 +115,11 @@ internal object SmsPartyEnrichment {
                 row.put("partyParseVersion", 1)
                 changed++
             }
-            if (changed > 0) prefs.edit().putString("transactions", rows.toString()).commit()
-            prefs.edit().putBoolean(marker, true).commit()
+            val migrationWrite = prefs.edit()
+            if (changed > 0) migrationWrite.putString("transactions", rows.toString())
+            // Commit the completion marker together with the transaction rewrite so a failed
+            // persistence operation never causes the migration to be skipped on the next launch.
+            migrationWrite.putBoolean(marker, true).commit()
             return changed
         }
     }
