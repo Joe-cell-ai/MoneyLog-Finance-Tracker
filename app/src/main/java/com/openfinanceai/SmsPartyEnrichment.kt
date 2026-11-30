@@ -56,6 +56,11 @@ internal object SmsPartyEnrichment {
     }
 
     private fun extractPayee(raw: String, income: Boolean): String? {
+        // Explicit salary credits have no merchant/payee. Use a stable Salary title
+        // and let the category be Salary rather than exposing the bank's NEFT narration.
+        if (income && Regex("""(?i)\\b salary \\b""".replace(" ", "")).containsMatchIn(raw)) {
+            return "Salary"
+        }
         val candidate = if (income) {
             Regex("""(?is)\bfrom\s+(.+?)(?=\s+(?:UPI\s*[:#]|IMPS\b|NEFT\b|UTR\b)|[.;,\n]|$)""")
                 .find(raw)?.groupValues?.getOrNull(1)
@@ -104,14 +109,18 @@ internal object SmsPartyEnrichment {
         if (!merchant.isNullOrBlank()) row.put("title", merchant)
         parties.bank?.let { row.put("bankName", it) }
         parties.last4?.let { row.put("accountLast4", it) }
-        parties.category?.let { suggested ->
+        val suggestedCategory = when {
+            income && Regex("""(?i)\\bsalary\\b""").containsMatchIn(rawSms) -> "Salary"
+            else -> parties.category
+        }
+        suggestedCategory?.let { suggested ->
             if (row.optString("categoryOrigin") == CategoryOrigin.AUTO ||
                 row.optString("category") in setOf("Other", "Bank transfer")) {
                 row.put("category", suggested)
                 row.put("categoryOrigin", CategoryOrigin.AUTO)
             }
         }
-        row.put("partyParseVersion", 2)
+        row.put("partyParseVersion", 3)
     }
 
     /**
