@@ -161,47 +161,101 @@ fun CreditCardsHomeScreen(onBack:()->Unit){
  fun refresh(){data=CreditCardBills.read(ctx)}
  DisposableEffect(ctx){val r=object:BroadcastReceiver(){override fun onReceive(c:Context?,i:Intent?){refresh()}};ContextCompat.registerReceiver(ctx,r,IntentFilter(SmsAutoImportReceiver.ACTION_IMPORTED),ContextCompat.RECEIVER_NOT_EXPORTED);onDispose{runCatching{ctx.unregisterReceiver(r)}}}
  val outstanding=data.bills.sumOf{(it.total-it.paid).coerceAtLeast(0)}
- Column(Modifier.fillMaxSize().padding(14.dp)){
-  Row(verticalAlignment=Alignment.CenterVertically){IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,"Back")};Text("Credit Cards",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold);Spacer(Modifier.weight(1f));TextButton(onClick={addCard=true}){Text("+ Add")}}
-  Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp)){Column(Modifier.padding(16.dp)){Text("Total Outstanding");Text(ccFormat(outstanding),fontSize=28.sp,fontWeight=FontWeight.Bold);Text(data.cards.size.toString()+" cards · "+data.bills.count{it.total>it.paid}+" unpaid bills")}}
-  ScrollableTabRow(selectedTabIndex=page,edgePadding=0.dp){listOf("All Cards","Insights","Payment Options","Reminders","Statements").forEachIndexed{i,t->Tab(page==i,{page=i},text={Text(t)})}}
-  Spacer(Modifier.height(8.dp))
-  when(page){
-   0->{
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("SMS statement sync",fontWeight=FontWeight.SemiBold);Spacer(Modifier.weight(1f));TextButton(onClick={smsPermission.launch(android.Manifest.permission.READ_SMS)}){Text("Scan inbox")}}
-    if(smsMessage.isNotBlank())Text(smsMessage,fontSize=12.sp,color=MaterialTheme.colorScheme.primary)
-    if(data.cards.isEmpty())Text("Add your credit card to start tracking statements and payments.",Modifier.padding(16.dp))
-    LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp)){items(data.cards,key={it.id}){card->
-     val bill=data.bills.filter{it.cardId==card.id}.maxByOrNull{it.due}
-     Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(18.dp)){Column(Modifier.padding(14.dp)){
-      Row(verticalAlignment=Alignment.CenterVertically){Icon(Icons.Default.CreditCard,null);Spacer(Modifier.width(10.dp));Column(Modifier.weight(1f)){Text(card.bank.uppercase(),fontWeight=FontWeight.Bold);Text(card.nickname+" · •••• "+card.last4,fontSize=12.sp)};Text(card.network,fontSize=11.sp)}
-      if(bill!=null){Divider(Modifier.padding(vertical=8.dp));Text("Outstanding",fontSize=12.sp);Text(ccFormat(bill.total-bill.paid),fontSize=24.sp,fontWeight=FontWeight.Bold);Text("Due "+bill.due+" · Minimum "+ccFormat(bill.minimum));val days=runCatching{java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(),LocalDate.parse(bill.due))}.getOrNull();Text(if(bill.paid>=bill.total)"Paid" else if(days!=null&&days<0)"Overdue" else "Due in "+days+" days",color=MaterialTheme.colorScheme.primary);Row{TextButton(onClick={billFor=card}){Text("Add statement")};TextButton(onClick={payFor=bill}){Text("Record payment")}}}
-      else TextButton(onClick={billFor=card}){Text("Add statement")}
-     }}
-    }}
+ Column(Modifier.fillMaxSize().padding(horizontal=16.dp, vertical=10.dp)){
+  Row(verticalAlignment=Alignment.CenterVertically){
+   IconButton(onClick=onBack){Icon(Icons.Default.ArrowBack,"Back")}
+   Column(Modifier.weight(1f)){Text("Credit Cards",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold);Text("Bills, payments & due dates",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+   TextButton(onClick={addCard=true}){Text("+ Add card")}
+  }
+  val monthStart=LocalDate.now().withDayOfMonth(1).toString()
+  val paidThisMonth=data.payments.filter{it.date>=monthStart}.sumOf{it.amount}
+  val outstanding=data.bills.sumOf{(it.total-it.paid).coerceAtLeast(0)}
+  val dueSoon=data.bills.filter{it.total>it.paid}.sortedBy{it.due}
+  Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(20.dp),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.primaryContainer)){
+   Column(Modifier.padding(18.dp)){
+    Text("TOTAL OUTSTANDING",style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.onPrimaryContainer)
+    Text(ccFormat(outstanding),fontSize=30.sp,fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.onPrimaryContainer)
+    Spacer(Modifier.height(12.dp))
+    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+     Column{Text("Paid this month",fontSize=12.sp,color=MaterialTheme.colorScheme.onPrimaryContainer);Text(ccFormat(paidThisMonth),fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.onPrimaryContainer)}
+     Column(horizontalAlignment=Alignment.End){Text("Bills to pay",fontSize=12.sp,color=MaterialTheme.colorScheme.onPrimaryContainer);Text(dueSoon.size.toString(),fontWeight=FontWeight.SemiBold,color=MaterialTheme.colorScheme.onPrimaryContainer)}
+    }
    }
-   1->{
-    val spent=data.bills.sumOf{it.total};val payments=data.payments.sumOf{it.amount}
-    Text("Credit Card Insights",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-    Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){Card(Modifier.weight(1f)){Column(Modifier.padding(12.dp)){Text("Total Billed");Text(ccFormat(spent),fontWeight=FontWeight.Bold,fontSize=18.sp)}};Card(Modifier.weight(1f)){Column(Modifier.padding(12.dp)){Text("Payments");Text(ccFormat(payments),fontWeight=FontWeight.Bold,fontSize=18.sp)}}}
-    Spacer(Modifier.height(12.dp));Text("Upcoming Bills",fontWeight=FontWeight.Bold)
-    data.bills.filter{it.total>it.paid}.sortedBy{it.due}.forEach{b->val c=data.cards.firstOrNull{it.id==b.cardId};Card(Modifier.fillMaxWidth().padding(vertical=4.dp)){Column(Modifier.padding(12.dp)){Text((c?.bank?:"Card")+" •••• "+(c?.last4?:""));Text(ccFormat(b.total-b.paid),fontWeight=FontWeight.Bold);Text("Due "+b.due)}}}
+  }
+  Spacer(Modifier.height(12.dp))
+  Row(verticalAlignment=Alignment.CenterVertically){
+   Column(Modifier.weight(1f)){Text("SMS statement sync",fontWeight=FontWeight.SemiBold);Text("Read bill and payment alerts from your bank",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+   TextButton(onClick={smsPermission.launch(android.Manifest.permission.READ_SMS)}){Text("Scan SMS")}
+  }
+  if(smsMessage.isNotBlank())Text(smsMessage,fontSize=12.sp,color=MaterialTheme.colorScheme.primary)
+  Text("BILLS TO PAY",style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold,modifier=Modifier.padding(top=8.dp,bottom=6.dp))
+  if(dueSoon.isEmpty())Text("No unpaid statements found. New statements will appear here when detected from SMS.",fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=8.dp))
+  LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(9.dp)){
+   items(dueSoon.take(5),key={it.id}){bill->
+    val card=data.cards.firstOrNull{it.id==bill.cardId}
+    val remaining=(bill.total-bill.paid).coerceAtLeast(0)
+    val days=runCatching{java.time.temporal.ChronoUnit.DAYS.between(LocalDate.now(),LocalDate.parse(bill.due))}.getOrNull()
+    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp)){
+     Column(Modifier.padding(14.dp)){
+      Row(verticalAlignment=Alignment.CenterVertically){
+       Column(Modifier.weight(1f)){Text((card?.bank?:"Credit Card")+" ···· "+(card?.last4?:""),fontWeight=FontWeight.Bold);Text("Due "+bill.due,fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+       Text(if(days!=null&&days<0)"OVERDUE" else if(days==0L)"DUE TODAY" else "UPCOMING",fontSize=10.sp,fontWeight=FontWeight.Bold,color=if(days!=null&&days<=3)MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+      }
+      Spacer(Modifier.height(8.dp))
+      Text(ccFormat(remaining),fontSize=23.sp,fontWeight=FontWeight.Bold)
+      Text("Statement "+ccFormat(bill.total)+"  ·  Paid "+ccFormat(bill.paid)+"  ·  Minimum "+ccFormat(bill.minimum),fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+      Row(horizontalArrangement=Arrangement.End,modifier=Modifier.fillMaxWidth()){
+       TextButton(onClick={payFor=bill}){Text("Record payment")}
+       TextButton(onClick={billFor=card}){Text("Update statement")}
+      }
+     }
+    }
    }
-   2->{
-    Text("Choose payment method",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-    listOf("UPI","Net Banking","Card Payment","Manual Entry").forEach{m->Card(Modifier.fillMaxWidth().padding(vertical=4.dp).clickable{method=m}){Row(Modifier.padding(14.dp),verticalAlignment=Alignment.CenterVertically){RadioButton(method==m,{method=m});Text(m,fontWeight=FontWeight.SemiBold)}}}
-    Text("Select a statement under All Cards or Statements to record a payment. Actual money transfer is completed in your bank app.",fontSize=12.sp)
-    data.payments.sortedByDescending{it.date}.forEach{p->Text(p.date+" · "+p.method+" · "+ccFormat(p.amount),Modifier.padding(5.dp))}
+   item{
+    Text("MY CARDS",style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold,modifier=Modifier.padding(top=8.dp,bottom=2.dp))
    }
-   3->{
-    Text("Due Date Reminder",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-    listOf("7 days before" to r7,"3 days before" to r3,"1 day before" to r1).forEachIndexed{i,p->Row(Modifier.fillMaxWidth().clickable{when(i){0->r7=!r7;1->r3=!r3;else->r1=!r1}}.padding(10.dp),verticalAlignment=Alignment.CenterVertically){Checkbox(p.second,{v->when(i){0->r7=v;1->r3=v;else->r1=v}});Text(p.first)}}
-    Button(onClick={ctx.getSharedPreferences("open_finance_data",0).edit().putBoolean("cc_reminder_7",r7).putBoolean("cc_reminder_3",r3).putBoolean("cc_reminder_1",r1).apply();CreditCardReminderScheduler.schedule(ctx)}){Text("Save reminder settings")}
-    Text("Reminder preferences saved. Notifications require scheduling and notification permission.",fontSize=12.sp)
+   items(data.cards,key={it.id}){card->
+    val latest=data.bills.filter{it.cardId==card.id}.maxByOrNull{it.due}
+    Card(Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp)){
+     Column(Modifier.padding(14.dp)){
+      Row(verticalAlignment=Alignment.CenterVertically){
+       Icon(Icons.Default.CreditCard,null,tint=MaterialTheme.colorScheme.primary)
+       Spacer(Modifier.width(10.dp))
+       Column(Modifier.weight(1f)){Text(card.bank,fontWeight=FontWeight.Bold);Text(card.nickname+" · •••• "+card.last4,fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+       Text(card.network,fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+      }
+      if(latest!=null){
+       Divider(Modifier.padding(vertical=8.dp))
+       Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+        Column{Text("Statement amount",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(ccFormat(latest.total),fontWeight=FontWeight.SemiBold)}
+        Column(horizontalAlignment=Alignment.End){Text("Still outstanding",fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant);Text(ccFormat((latest.total-latest.paid).coerceAtLeast(0)),fontWeight=FontWeight.Bold)}
+       }
+       Text("Due "+latest.due+" · Paid "+ccFormat(latest.paid)+" · Minimum "+ccFormat(latest.minimum),fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(top=5.dp))
+      }else Text("No statement detected yet",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(top=8.dp))
+     }
+    }
    }
-   else->{
-    Text("Statement History",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)
-    data.bills.sortedByDescending{it.date}.forEach{b->val c=data.cards.firstOrNull{it.id==b.cardId};Card(Modifier.fillMaxWidth().padding(vertical=4.dp)){Column(Modifier.padding(12.dp)){Text((c?.bank?:"Card")+" •••• "+(c?.last4?:""),fontWeight=FontWeight.Bold);Text("Statement "+b.date+" · Due "+b.due);Text("Total "+ccFormat(b.total)+" · Paid "+ccFormat(b.paid)+" · Remaining "+ccFormat(b.total-b.paid));TextButton(onClick={payFor=b}){Text("Record payment")}}}}
+   item{
+    Text("RECENT PAYMENTS",style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold,modifier=Modifier.padding(top=10.dp,bottom=4.dp))
+    if(data.payments.isEmpty())Text("Confirmed card payments will appear here.",fontSize=12.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+   }
+   items(data.payments.sortedByDescending{it.date}.take(8),key={it.id}){payment->
+    val bill=data.bills.firstOrNull{it.id==payment.statementId}
+    val card=bill?.let{b->data.cards.firstOrNull{it.id==b.cardId}}
+    Row(Modifier.fillMaxWidth().padding(vertical=5.dp),verticalAlignment=Alignment.CenterVertically){
+     Column(Modifier.weight(1f)){Text((card?.bank?:"Credit Card")+" · "+payment.date,fontWeight=FontWeight.Medium);Text(payment.method+" · "+payment.source,fontSize=11.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)}
+     Text("-"+ccFormat(payment.amount),fontWeight=FontWeight.SemiBold)
+    }
+   }
+   item{
+    Text("REMINDERS",style=MaterialTheme.typography.labelLarge,fontWeight=FontWeight.Bold,modifier=Modifier.padding(top=10.dp,bottom=4.dp))
+    listOf("7 days before" to r7,"3 days before" to r3,"1 day before" to r1).forEachIndexed{i,p->
+     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+      Checkbox(p.second,{v->when(i){0->r7=v;1->r3=v;else->r1=v}})
+      Text(p.first,fontSize=13.sp)
+     }
+    }
+    Button(onClick={ctx.getSharedPreferences("open_finance_data",0).edit().putBoolean("cc_reminder_7",r7).putBoolean("cc_reminder_3",r3).putBoolean("cc_reminder_1",r1).apply();CreditCardReminderScheduler.schedule(ctx)},modifier=Modifier.fillMaxWidth()){Text("Save reminder settings")}
    }
   }
  }
