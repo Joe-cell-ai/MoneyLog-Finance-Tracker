@@ -3778,29 +3778,104 @@ private fun CalendarScreen(loans: List<Loan>, transactions: List<Transaction>) {
 private fun BudgetsScreen(transactions: List<Transaction>) {
     val context = LocalContext.current
     val preferences = remember { context.getSharedPreferences("open_finance_data", android.content.Context.MODE_PRIVATE) }
-    var budgets by remember {
-        mutableStateOf(runCatching {
+    val legacyBudgets = remember {
+        runCatching {
             val json = JSONObject(preferences.getString("monthly_category_budgets", "{}") ?: "{}")
             buildMap { val keys = json.keys(); while (keys.hasNext()) { val key = keys.next(); put(key, json.optLong(key, 0L)) } }
-        }.getOrDefault(emptyMap()))
+        }.getOrDefault(emptyMap())
     }
+    fun readMonthBudgets(): Map<String, Map<String, Long>> = runCatching {
+        val root = JSONObject(preferences.getString("monthly_category_budgets_by_month", "{}") ?: "{}")
+        buildMap {
+            val months = root.keys()
+            while (months.hasNext()) {
+                val monthKey = months.next()
+                val categoryJson = root.optJSONObject(monthKey) ?: continue
+                val values = buildMap {
+                    val keys = categoryJson.keys()
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        put(key, categoryJson.optLong(key, 0L))
+                    }
+                }
+                put(monthKey, values)
+            }
+        }
+    }.getOrDefault(emptyMap())
+    var monthBudgets by remember {
+        mutableStateOf(readMonthBudgets().let { saved ->
+            if (YearMonth.now().toString() in saved) saved
+            else saved + (YearMonth.now().toString() to (saved[YearMonth.now().toString()] ?: legacyBudgets))
+        })
+    }
+    var visibleMonth by remember { mutableStateOf(YearMonth.now()) }
     var category by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
-    val expenses = transactions.filterNot { it.income }.filter { transactionBelongsToMonth(it, YearMonth.now()) }
-        .groupBy { it.category }.mapValues { entry -> entry.value.sumOf { it.amount } }
-    fun persist(values: Map<String, Long>) {
-        val json = JSONObject()
-        values.forEach { (key, value) -> json.put(key, value) }
-        preferences.edit().putString("monthly_category_budgets", json.toString()).apply()
+
+    fun persistAll(values: Map<String, Map<String, Long>>) {
+        val root = JSONObject()
+        values.forEach { (monthKey, categories) ->
+            val categoryJson = JSONObject()
+            categories.forEach { (name, limit) -> categoryJson.put(name, limit) }
+            root.put(monthKey, categoryJson)
+        }
+        preferences.edit()
+            .putString("monthly_category_budgets_by_month", root.toString())
+            .apply()
     }
+    fun switchMonth(target: YearMonth) {
+        val current = monthBudgets[visibleMonth.toString()] ?: legacyBudgets
+        val copied = monthBudgets[target.toString()] ?: current.toMap()
+        monthBudgets = monthBudgets + (target.toString() to copied)
+        persistAll(monthBudgets)
+        visibleMonth = target
+        message = if (target.toString() in monthBudgets) "" else "Copied category limits from the previous month."
+    }
+
+    val budgets = monthBudgets[visibleMonth.toString()] ?: legacyBudgets
+    val expenses = transactions.filterNot { it.income }
+        .filter { transactionBelongsToMonth(it, visibleMonth) }
+        .groupBy { it.category }
+        .mapValues { entry -> entry.value.sumOf { it.amount } }
+    val totalBudget = budgets.values.sum()
+    val totalSpent = expenses.values.sum()
+    val remainingBudget = (totalBudget - totalSpent).coerceAtLeast(0L)
+    val salaryForMonth = transactions.filter { transaction ->
+        if (!transaction.income) return@filter false
+        val isSalary = transaction.category.equals("Salary", ignoreCase = true) ||
+            transaction.title.contains("salary", ignoreCase = true) ||
+            transaction.source.contains("automatic salary", ignoreCase = true)
+        if (!isSalary) return@filter false
+        val creditDate = transactionDateOrNull(transaction) ?: return@filter false
+        val creditMonth = YearMonth.from(creditDate)
+        creditMonth == visibleMonth.minusMonths(1) &&
+            !creditDate.isBefore(SalaryAutoWorker.paydayFor(creditMonth))
+    }.sumOf { it.amount }
+    val unallocatedSalary = salaryForMonth - totalBudget
+    val categoryColors = expenses.toList().sortedByDescending { it.second }
+
+    // Persist the migrated legacy limits for the current month without changing their values.
+    LaunchedEffect(Unit) { persistAll(monthBudgets) }
+
     LazyColumn(contentPadding = PaddingValues(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("Monthly budgets", fontSize = 27.sp, color = Ink, fontWeight = FontWeight.Bold) }
-        item { Text("Set category limits and compare them with dated expenses in the current month.", color = Muted) }
         item {
-            val totalBudget = budgets.values.sum()
-            val totalSpent = expenses.values.sum()
-            val categoryColors = expenses.toList().sortedByDescending { it.second }
+            Text("Monthly budgets", fontSize = 27.sp, color = Ink, fontWeight = FontWeight.Bold)
+            Text("Transactions stay in their actual month. Month-end salary funds the following month's budget.", color = Muted)
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = appGlassSurface()), shape = RoundedCornerShape(18.dp)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { switchMonth(visibleMonth.minusMonths(1)) }) { Icon(Icons.Default.ChevronLeft, "Previous month") }
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(visibleMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault()) + " " + visibleMonth.year, color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text(if (visibleMonth == YearMonth.now()) "Current month" else "Budget month", color = Muted, fontSize = 11.sp)
+                    }
+                    IconButton(onClick = { switchMonth(visibleMonth.plusMonths(1)) }) { Icon(Icons.Default.ChevronRight, "Next month") }
+                }
+            }
+        }
+        item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = appGlassSurface()),
                 shape = RoundedCornerShape(22.dp),
@@ -3808,11 +3883,11 @@ private fun BudgetsScreen(transactions: List<Transaction>) {
                 elevation = CardDefaults.cardElevation(defaultElevation = if (AppBlueGlass) 5.dp else 1.dp)
             ) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("BUDGET FOR ${visibleMonth.month.getDisplayName(TextStyle.SHORT, Locale.getDefault()).uppercase(Locale.getDefault())} ${visibleMonth.year}", color = Green, fontSize = 10.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("MONTHLY BUDGET", color = Green, fontSize = 10.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Bold)
-                            Text(if (totalBudget > 0L) Money.format(totalBudget) else "Set your budget", color = Ink, fontSize = 23.sp, fontWeight = FontWeight.ExtraBold)
-                            Text(if (totalBudget > 0L) "${Money.format(totalSpent)} spent this month" else "Create category limits below", color = Muted, fontSize = 11.sp)
+                            Text("Remaining category budget", color = Muted, fontSize = 11.sp)
+                            Text(Money.format(remainingBudget), color = Ink, fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
                         }
                         Surface(color = Color(0xFFE7F7F1), shape = RoundedCornerShape(50)) {
                             Text(if (totalBudget > 0L) "${(totalSpent.toDouble() / totalBudget * 100).toInt()}% USED" else "NO LIMITS", Modifier.padding(horizontal = 9.dp, vertical = 6.dp), color = IncomeGreen, fontSize = 9.sp, fontWeight = FontWeight.Bold)
@@ -3824,36 +3899,27 @@ private fun BudgetsScreen(transactions: List<Transaction>) {
                         color = if (totalBudget > 0L && totalSpent > totalBudget) ExpenseRed else Green,
                         trackColor = Mint
                     )
-                    if (categoryColors.isEmpty()) Text("Add expenses to see category spending.", color = Muted, fontSize = 11.sp)
-                    else {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Box(Modifier.size(122.dp), contentAlignment = Alignment.Center) {
-                                androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-                                    if (totalSpent > 0L) {
-                                        var angle = -90f
-                                        categoryColors.forEach { (name, amount) ->
-                                            val sweep = amount.toFloat() / totalSpent.toFloat() * 360f
-                                            drawArc(categoryColor(name), angle, (sweep - 1.5f).coerceAtLeast(0f), false, style = Stroke(width = size.minDimension * .18f, cap = StrokeCap.Round))
-                                            angle += sweep
-                                        }
-                                    } else drawArc(Mint, -90f, 360f, false, style = Stroke(width = size.minDimension * .18f))
-                                }
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text("Spent", color = Muted, fontSize = 10.sp)
-                                    Text(Money.format(totalSpent), color = Ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                categoryColors.take(4).forEach { (name, amount) ->
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Box(Modifier.size(8.dp).clip(CircleShape).background(categoryColor(name)))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(name, Modifier.weight(1f), color = Ink, fontSize = 10.sp, maxLines = 1)
-                                        Text(if (totalSpent > 0L) "${amount * 100 / totalSpent}%" else "0%", color = Muted, fontSize = 10.sp)
-                                    }
-                                }
-                            }
-                        }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column { Text("Category limits", color = Muted, fontSize = 10.sp); Text(Money.format(totalBudget), color = Ink, fontWeight = FontWeight.SemiBold) }
+                        Column(horizontalAlignment = Alignment.End) { Text("Spent this month", color = Muted, fontSize = 10.sp); Text(Money.format(totalSpent), color = Ink, fontWeight = FontWeight.SemiBold) }
+                    }
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = appGlassSurface()), shape = RoundedCornerShape(16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text("SALARY ALLOCATED TO THIS MONTH", color = Green, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = .8.sp)
+                    Text(Money.format(salaryForMonth), color = Ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (salaryForMonth > 0L) "Detected from salary credits in ${visibleMonth.minusMonths(1).month.getDisplayName(TextStyle.SHORT, Locale.getDefault())}. The transaction remains dated in its actual credit month."
+                        else "No month-end salary credit found in the previous month. Salary will appear here when a matching salary transaction is recorded.",
+                        color = Muted, fontSize = 11.sp
+                    )
+                    Divider(color = appGlassBorder())
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) { Text("Available after category allocations", color = Muted, fontSize = 11.sp); Text(Money.format(unallocatedSalary), color = if (unallocatedSalary < 0L) ExpenseRed else IncomeGreen, fontWeight = FontWeight.Bold) }
+                        Column(horizontalAlignment = Alignment.End) { Text("Budget remaining", color = Muted, fontSize = 11.sp); Text(Money.format(remainingBudget), color = Ink, fontWeight = FontWeight.Bold) }
                     }
                 }
             }
@@ -3861,6 +3927,7 @@ private fun BudgetsScreen(transactions: List<Transaction>) {
         item {
             Card(colors = CardDefaults.cardColors(containerColor = appGlassSurface()), shape = RoundedCornerShape(16.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text("EDIT CATEGORY LIMITS", color = Green, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = .8.sp)
                     OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     OutlinedTextField(value = amount, onValueChange = { amount = it.filter(Char::isDigit) }, label = { Text("Monthly limit (₹)") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
                     Button(onClick = {
@@ -3868,9 +3935,10 @@ private fun BudgetsScreen(transactions: List<Transaction>) {
                         val limit = amount.toLongOrNull()
                         if (name.isBlank() || limit == null || limit <= 0L) message = "Enter a category and a positive monthly limit."
                         else {
-                            budgets = budgets + (name to limit)
-                            persist(budgets)
-                            message = "Budget saved for $name."
+                            val updated = budgets + (name to limit)
+                            monthBudgets = monthBudgets + (visibleMonth.toString() to updated)
+                            persistAll(monthBudgets)
+                            message = "Budget saved for $name in ${visibleMonth.month.getDisplayName(TextStyle.SHORT, Locale.getDefault())}."
                             category = ""; amount = ""
                         }
                     }, modifier = Modifier.fillMaxWidth()) { Text("Save budget") }
@@ -3878,23 +3946,30 @@ private fun BudgetsScreen(transactions: List<Transaction>) {
                 }
             }
         }
-        if (budgets.isEmpty()) item { InfoCard("No budgets yet", "Add a category and monthly spending limit above to start tracking.", Icons.Default.Savings) }
+        if (budgets.isEmpty()) item { InfoCard("No budgets yet", "Add a category and monthly spending limit above. When you move to another month, MoneyLog copies these limits without changing them.", Icons.Default.Savings) }
         items(budgets.keys.sorted(), key = { it }) { name ->
             val limit = budgets[name] ?: 0L
             val spent = expenses[name] ?: 0L
+            val categoryRemaining = (limit - spent).coerceAtLeast(0L)
             val ratio = if (limit > 0L) spent.toFloat() / limit else 0f
             Card(colors = CardDefaults.cardColors(containerColor = appGlassSurface()), shape = RoundedCornerShape(15.dp)) {
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(name, Modifier.weight(1f), color = Ink, fontWeight = FontWeight.Bold)
-                        Text("${(ratio * 100).toInt()}%", color = if (ratio >= 1f) ExpenseRed else Green, fontWeight = FontWeight.Bold)
+                        Text(Money.format(categoryRemaining) + " left", color = if (ratio >= 1f) ExpenseRed else Green, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                     Text("Spent ${Money.format(spent)} of ${Money.format(limit)}", color = Muted, fontSize = 12.sp)
                     LinearProgressIndicator(progress = { ratio.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(), color = if (ratio >= 1f) ExpenseRed else Green, trackColor = Mint)
                     if (ratio >= 1f) Text("Budget exceeded by ${Money.format(spent - limit)}", color = ExpenseRed, fontSize = 12.sp)
-                    TextButton(onClick = { budgets = budgets - name; persist(budgets) }) { Text("Remove budget", color = ExpenseRed) }
+                    TextButton(onClick = {
+                        monthBudgets = monthBudgets + (visibleMonth.toString() to (budgets - name))
+                        persistAll(monthBudgets)
+                    }) { Text("Remove budget", color = ExpenseRed) }
                 }
             }
+        }
+        item {
+            Text("Transactions are always counted by their actual transaction date. A salary received at month-end is only allocated to the next month's budget; it is not moved in transaction history.", color = Muted, fontSize = 11.sp)
         }
     }
 }
