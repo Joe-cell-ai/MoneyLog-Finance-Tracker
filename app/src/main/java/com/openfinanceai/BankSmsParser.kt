@@ -102,8 +102,8 @@ internal object BankSmsParser {
     private fun extractMerchant(body: String, amountStart: Int, amountEnd: Int): String? {
         // Explicit salary credit has no merchant; keep the transaction title/category meaningful
         // in both automatic import and the manual SMS review preview.
-        if (Regex("""(?i)\\bsalary\\b""").containsMatchIn(body) &&
-            Regex("""(?i)\\bcredited\\s+with\\s+(?:₹|rs\\.?|inr)""").containsMatchIn(body)) {
+        if (Regex("""(?i)\bsalary\b""").containsMatchIn(body) &&
+            Regex("""(?i)\bcredited\s+with\s+(?:₹|rs\.?|inr)""").containsMatchIn(body)) {
             return "Salary"
         }
         // Some banks/apps put the payee before the amount (for example,
