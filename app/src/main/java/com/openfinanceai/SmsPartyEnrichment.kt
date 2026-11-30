@@ -55,6 +55,19 @@ internal object SmsPartyEnrichment {
         }
     }
 
+    private fun extractPayee(raw: String, income: Boolean): String? {
+        val candidate = if (income) {
+            Regex("""(?is)\bfrom\s+(.+?)(?=\s+(?:UPI\s*[:#]|IMPS\b|NEFT\b|UTR\b)|[.;,\n]|$)""")
+                .find(raw)?.groupValues?.getOrNull(1)
+        } else {
+            // In ICICI alerts "CRED Club credited" names the beneficiary, not the account owner.
+            Regex("""(?is);\s*(.+?)\s+credited\s*(?:\.|$)""")
+                .find(raw)?.groupValues?.getOrNull(1)
+        }
+        return candidate?.trim(' ', '.', ',', ';', ':', '-')
+            ?.takeIf { it.isNotBlank() }
+    }
+
     private fun parse(raw: String): Parties {
         val alias = findAlias(raw)
         val bankRaw = bankPattern.find(raw)?.groupValues?.get(1)
@@ -65,17 +78,14 @@ internal object SmsPartyEnrichment {
             else -> bankRaw?.split(" ")?.joinToString(" ") { it.lowercase(Locale.ROOT).replaceFirstChar(Char::uppercase) }
         }
         val last4 = accountPattern.find(raw)?.groupValues?.get(1)?.takeLast(4)
-
-        var merchant = bankAccountPhrase.replace(raw.trim(), "")
-        merchant = merchant.replace(Regex("^(?:to|from|at|paid to|sent to|payment to|purchase at)\\s+", RegexOption.IGNORE_CASE), "")
-        merchant = merchant.replace(Regex("\\s+(?:on|ref|upi|txn|utr|rrn|vpa)\\b.*$", RegexOption.IGNORE_CASE), "")
-        merchant = merchant.replace(Regex("@[A-Za-z0-9.\\-]+"), "")
-        merchant = merchant.replace(Regex("[^A-Za-z0-9 .&'-]"), " ").replace(Regex("\\s+"), " ").trim()
-
-        // Prefer a known canonical merchant even when the SMS has bank/account boilerplate
-        // before or after the payee (for example "To Kotak Bank A/c XX6050 to MyJio").
-        val canonical = alias?.display
-        val cleaned = if (!canonical.isNullOrBlank()) canonical else merchant
+        val merchant = raw
+            .replace(Regex("""(?i)^(?:to|from)\s+"""), "")
+            .replace(Regex("""(?i)\s+(?:UPI|IMPS|NEFT|UTR|RRN)\s*[:#].*$"""), "")
+            .replace(Regex("""@[A-Za-z0-9.\-]+"""), "")
+            .replace(Regex("""[^A-Za-z0-9 .&'-]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        val cleaned = alias?.display ?: merchant
             .takeIf { it.isNotBlank() && !it.all(Char::isDigit) }
             ?.split(" ")?.joinToString(" ") { word ->
                 if (word.length <= 5 && word.any(Char::isLetter) && word == word.uppercase(Locale.ROOT)) word
@@ -86,8 +96,11 @@ internal object SmsPartyEnrichment {
 
     /** Enrich a newly created transaction JSON object with normalized merchant details. */
     fun enrichNew(row: JSONObject, rawSms: String) {
-        val parties = parse(rawSms)
-        val merchant = parties.merchant ?: row.optString("title").removePrefix("To ").removePrefix("From ").takeIf { it.isNotBlank() }
+        val income = row.optBoolean("income", false)
+        val extractedPayee = extractPayee(rawSms, income)
+        val parties = parse(extractedPayee ?: rawSms)
+        val merchant = parties.merchant
+            ?: row.optString("title").removePrefix("To ").removePrefix("From ").takeIf { it.isNotBlank() }
         if (!merchant.isNullOrBlank()) row.put("title", merchant)
         parties.bank?.let { row.put("bankName", it) }
         parties.last4?.let { row.put("accountLast4", it) }
