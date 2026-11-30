@@ -15,6 +15,7 @@ internal object SmsTransactionImporter {
     private val lock = Any()
 
     private const val OWN_ACCOUNT_KEYS = "sms_own_account_keys"
+    private const val DELETED_TRANSACTION_KEYS = "sms_deleted_transaction_keys"
 
     /** Accounts (for example "icici:450") that bank SMS have shown to belong to this user. */
     fun ownAccountKeys(context: Context): Set<String> =
@@ -52,6 +53,8 @@ internal object SmsTransactionImporter {
         val parsed = BankSmsParser.parse(body, receivedDate) ?: return false
         val key = "sms-import:${sender.lowercase(Locale.ROOT)}:$timestamp:${body.hashCode()}"
         val prefs = context.getSharedPreferences("open_finance_data", Context.MODE_PRIVATE)
+        // A deleted imported SMS remains suppressed even when the inbox is rescanned.
+        if (key in prefs.getStringSet(DELETED_TRANSACTION_KEYS, emptySet()).orEmpty()) return false
         val rows = runCatching { JSONArray(prefs.getString("transactions", "[]") ?: "[]") }
             .getOrElse { JSONArray() }
         for (i in 0 until rows.length()) {
