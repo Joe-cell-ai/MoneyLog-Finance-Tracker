@@ -1488,6 +1488,13 @@ private fun FinanceApp() {
                     onDelete = {
                         var remainingTransactions = transactions.filterNot { it === transaction }
                         val prefs = context.getSharedPreferences("open_finance_data", Context.MODE_PRIVATE)
+                        // Keep an SMS tombstone so the inbox receiver/hourly sync cannot
+                        // recreate a transaction that the user explicitly deleted.
+                        if (transaction.notificationKey.startsWith("sms-import:")) {
+                            val deletedKeys = prefs.getStringSet("sms_deleted_transaction_keys", emptySet()).orEmpty().toMutableSet()
+                            deletedKeys.add(transaction.notificationKey)
+                            prefs.edit().putStringSet("sms_deleted_transaction_keys", deletedKeys).commit()
+                        }
                         if (transaction.transactionKind == "Loan repayment / EMI") {
                             val loan = if (transaction.loanId.isNotBlank()) loans.firstOrNull { it.id == transaction.loanId } else loans.singleOrNull { it.lender.equals(transaction.loanLender, ignoreCase = true) }
                             if (loan != null) {
