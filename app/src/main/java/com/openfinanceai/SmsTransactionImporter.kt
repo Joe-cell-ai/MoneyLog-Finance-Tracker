@@ -88,8 +88,6 @@ internal object SmsTransactionImporter {
             .put("tag", "")
             .put("categoryOrigin", CategoryOrigin.AUTO)
 
-        SmsPartyEnrichment.enrichNew(newRow, body)
-
         // Keep all automatically imported SMS transactions together at the top,
         // sorted by the original SMS timestamp (newest first). This also repairs
         // older mixed ordering as the hourly inbox sync encounters existing rows.
