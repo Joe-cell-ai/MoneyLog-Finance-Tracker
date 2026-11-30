@@ -33,16 +33,7 @@ class SalaryAutoWorker(appContext: Context, params: WorkerParameters) : Coroutin
                 }.getOrElse { JSONArray() }
                 val key = "salary-auto:${month}"
                 for (i in 0 until transactions.length()) {
-                    val existing = transactions.optJSONObject(i) ?: continue
-                    if (existing.optString("notificationKey") == key) return@synchronized
-
-                    // A real salary SMS imported earlier in this month takes precedence over
-                    // the configured estimate. Avoid recording the same payday twice.
-                    val isSalaryCredit = existing.optBoolean("income", false) &&
-                        (existing.optString("category").equals("Salary", true) ||
-                            Regex("""(?i)\b(salary|payroll|wages)\b""").containsMatchIn(existing.optString("title")))
-                    val existingDate = runCatching { LocalDate.parse(existing.optString("date")) }.getOrNull()
-                    if (isSalaryCredit && existingDate != null && YearMonth.from(existingDate) == month) {
+                    if (transactions.optJSONObject(i)?.optString("notificationKey") == key) {
                         return@synchronized
                     }
                 }
