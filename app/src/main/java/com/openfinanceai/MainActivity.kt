@@ -762,8 +762,6 @@ private fun FinanceApp() {
     val context = LocalContext.current
     val financeScope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
-        // One-time, idempotent enrichment for previously imported SMS transactions.
-        SmsPartyEnrichment.migrateLegacyTransactions(context)
         if (context.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED) {
             SmsHourlySyncWorker.schedule(context)
         }
