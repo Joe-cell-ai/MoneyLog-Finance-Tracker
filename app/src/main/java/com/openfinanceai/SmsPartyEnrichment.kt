@@ -58,7 +58,7 @@ internal object SmsPartyEnrichment {
     private fun extractPayee(raw: String, income: Boolean): String? {
         // Explicit salary credits have no merchant/payee. Use a stable Salary title
         // and let the category be Salary rather than exposing the bank's NEFT narration.
-        if (income && Regex("""(?i)\\b salary \\b""".replace(" ", "")).containsMatchIn(raw)) {
+        if (income && Regex("""(?i)\bsalary\b""").containsMatchIn(raw)) {
             return "Salary"
         }
         val candidate = if (income) {
@@ -110,7 +110,7 @@ internal object SmsPartyEnrichment {
         parties.bank?.let { row.put("bankName", it) }
         parties.last4?.let { row.put("accountLast4", it) }
         val suggestedCategory = when {
-            income && Regex("""(?i)\\bsalary\\b""").containsMatchIn(rawSms) -> "Salary"
+            income && Regex("""(?i)\bsalary\b""").containsMatchIn(rawSms) -> "Salary"
             else -> parties.category
         }
         suggestedCategory?.let { suggested ->
@@ -129,7 +129,7 @@ internal object SmsPartyEnrichment {
      */
     fun migrateLegacyTransactions(context: Context): Int {
         val prefs = context.getSharedPreferences("open_finance_data", Context.MODE_PRIVATE)
-        val marker = "sms_party_legacy_migration_v2"
+        val marker = "sms_party_legacy_migration_v3"
         if (prefs.getBoolean(marker, false)) return 0
         synchronized(this) {
             if (prefs.getBoolean(marker, false)) return 0
