@@ -916,7 +916,10 @@ private fun FinanceApp() {
         runCatching { readRecentBankSms(context) }
             .onSuccess { parsed ->
                 val existingKeys = transactions.map { transactionKey(it) }.toMutableSet()
+                val deletedSmsKeys = context.getSharedPreferences("open_finance_data", Context.MODE_PRIVATE)
+                    .getStringSet("sms_deleted_transaction_keys", emptySet()).orEmpty()
                 val unique = parsed.distinctBy { transactionKey(it) }
+                    .filterNot { it.notificationKey in deletedSmsKeys }
                     .filter { existingKeys.add(transactionKey(it)) }
                 if (unique.isNotEmpty()) {
                     transactions = TransactionCategoryLearning.apply(context, unique) + transactions
