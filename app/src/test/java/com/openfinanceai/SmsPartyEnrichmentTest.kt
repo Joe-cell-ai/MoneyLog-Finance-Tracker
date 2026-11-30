@@ -36,7 +36,7 @@ class SmsPartyEnrichmentTest {
             value,
             "ICICI Bank Acct XX450 debited for Rs 10000.00 on 30-Nov-26; VENKATA NAGAMAL credited. UPI:633465440394."
         )
-        assertEquals("VENKATA NAGAMAL", value.getString("title"))
+        assertEquals("Venkata Nagamal", value.getString("title"))
     }
 
     @Test fun recognizesExplicitSalaryCreditAndIgnoresAvailableBalance() {
