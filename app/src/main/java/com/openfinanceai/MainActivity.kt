@@ -1083,6 +1083,7 @@ private fun FinanceApp() {
                 .put("settingsMonthlySummary", prefs.getBoolean("settings_monthly_summary", false))
                 .put("userReportedCreditScore", prefs.getInt("user_reported_credit_score", 0))
                 .put("monthlyCategoryBudgets", JSONObject(prefs.getString("monthly_category_budgets", "{}") ?: "{}"))
+                .put("monthlyCategoryBudgetsByMonth", JSONObject(prefs.getString("monthly_category_budgets_by_month", "{}") ?: "{}"))
             context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(root.toString(2)) }
                 ?: error("Could not write the backup file.")
         }.onFailure { importMessage = it.message ?: "Backup export failed." }
@@ -1138,6 +1139,7 @@ private fun FinanceApp() {
             else editor.remove("user_reported_credit_score")
         }
         root.optJSONObject("monthlyCategoryBudgets")?.let { editor.putString("monthly_category_budgets", it.toString()) }
+        root.optJSONObject("monthlyCategoryBudgetsByMonth")?.let { editor.putString("monthly_category_budgets_by_month", it.toString()) }
         prefs.all.keys.filter { key -> key.startsWith("bank_schedule_") || key.startsWith("loan_document_metadata_") || key.startsWith("emi_status_") || key.startsWith("emi_amount_") || key.startsWith("emi_rescheduled_") }.forEach { editor.remove(it) }
         root.optJSONObject("bankSchedules")?.let { schedules ->
             val keys = schedules.keys()
@@ -3826,11 +3828,12 @@ private fun BudgetsScreen(transactions: List<Transaction>) {
     }
     fun switchMonth(target: YearMonth) {
         val current = monthBudgets[visibleMonth.toString()] ?: legacyBudgets
+        val alreadyConfigured = target.toString() in monthBudgets
         val copied = monthBudgets[target.toString()] ?: current.toMap()
         monthBudgets = monthBudgets + (target.toString() to copied)
         persistAll(monthBudgets)
         visibleMonth = target
-        message = if (target.toString() in monthBudgets) "" else "Copied category limits from the previous month."
+        message = if (alreadyConfigured) "" else "Copied category limits from the previous month."
     }
 
     val budgets = monthBudgets[visibleMonth.toString()] ?: legacyBudgets
