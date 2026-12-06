@@ -867,13 +867,7 @@ private fun FinanceApp() {
         }
     }
     var transactions by remember {
-        mutableStateOf(loadTransactions(context) ?: listOf(
-            Transaction("Monthly salary", "Income", "Today", 65000, true),
-            Transaction("Grocery shopping", "Food & groceries", "Today", 1840, false),
-            Transaction("Electricity bill", "Bills", "Yesterday", 1250, false),
-            Transaction("Fuel", "Transport", "Yesterday", 1800, false),
-            Transaction("Coffee shop", "Food & drink", "20 Oct", 240, false)
-        ).also { saveTransactions(context, it) })
+        mutableStateOf(loadTransactions(context) ?: emptyList())
     }
     DisposableEffect(context) {
         val smsImportReceiver = object : BroadcastReceiver() {
@@ -944,11 +938,7 @@ private fun FinanceApp() {
         }
     }
     var loans by remember {
-        mutableStateOf(loadLoans(context) ?: listOf(
-            Loan("Fibe", 31000, 6200, "5 Nov"),
-            Loan("KreditBee", 24000, 4800, "8 Nov"),
-            Loan("Pocketly", 12800, 3200, "10 Nov")
-        ).also { saveLoans(context, it) })
+        mutableStateOf(loadLoans(context) ?: emptyList())
     }
 
     // Update the stack in the same event as navigation. LaunchedEffect-based
