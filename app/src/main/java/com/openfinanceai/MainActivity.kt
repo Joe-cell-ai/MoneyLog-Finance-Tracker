@@ -574,7 +574,7 @@ private fun loanAccent(lender: String): Color = when {
 private fun loanTint(lender: String): Color = loanAccent(lender).copy(alpha = if (AppDarkTheme) 0.22f else 0.12f)
 
 
-internal data class Transaction(val title: String, val category: String, val date: String, val amount: Long, val income: Boolean, val source: String = "", val notificationKey: String = "", val captureStatus: String = "", val paymentMethod: String = "Not set", val notes: String = "", val tag: String = "", val loanLender: String = "", val emiInstallmentDate: String = "", val transactionKind: String = "", val loanPrincipalReduction: Long = 0L, val loanInterestPortion: Long = 0L, val loanPaymentCounted: Boolean = false, val loanAllocationRecorded: Boolean = false, val loanReceiptPrincipalAdded: Long = 0L, val categoryOrigin: String = CategoryOrigin.UNKNOWN, val loanId: String = "")
+internal data class Transaction(val title: String, val category: String, val date: String, val amount: Long, val income: Boolean, val source: String = "", val notificationKey: String = "", val captureStatus: String = "", val paymentMethod: String = "Not set", val notes: String = "", val tag: String = "", val loanLender: String = "", val emiInstallmentDate: String = "", val transactionKind: String = "", val loanPrincipalReduction: Long = 0L, val loanInterestPortion: Long = 0L, val loanPaymentCounted: Boolean = false, val loanAllocationRecorded: Boolean = false, val loanReceiptPrincipalAdded: Long = 0L, val categoryOrigin: String = CategoryOrigin.UNKNOWN, val loanId: String = "", val payeeName: String = "", val payeeContact: String = "", val payeeUpiId: String = "")
 private data class Loan(val lender: String, val balance: Long, val emi: Long, val due: String, val annualRate: Double = 0.0, val originalPrincipal: Long = balance, val paymentsMade: Long = 0L, val totalPayments: Long = 0L, val borrowerName: String = "", val agreementNumber: String = "", val loanNumber: String = "", val startDate: String = "", val id: String = java.util.UUID.randomUUID().toString())
 
 private data class EmiQuickAction(val lender: String, val originalDate: String, val amount: Long, val status: String)
@@ -648,6 +648,19 @@ private fun scheduleAutomaticBackup(context: Context, updateExisting: Boolean = 
 }
 
 class MainActivity : FragmentActivity() {
+    var pendingSharedPaymentText by mutableStateOf<String?>(null)
+        private set
+
+    fun consumePendingSharedPaymentText(): String? {
+        val shared = pendingSharedPaymentText
+        pendingSharedPaymentText = null
+        return shared
+    }
+
+    private fun sharedPaymentText(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        return intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
+    }
     fun authenticateDevice() {
         if (!AppLockRuntime.isLocked) return
         val biometricManager = BiometricManager.from(this)
@@ -702,6 +715,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingSharedPaymentText = sharedPaymentText(intent)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 9001)
         }
@@ -715,6 +729,12 @@ class MainActivity : FragmentActivity() {
         }
         AppLockRuntime.isLocked = AppLockRuntime.isConfigured(this)
         setContent { FinanceApp() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingSharedPaymentText = sharedPaymentText(intent)
     }
 
     override fun onStop() {
@@ -760,6 +780,7 @@ private fun FinanceApp() {
     var emiRescheduleDate by remember { mutableStateOf("") }
     var showEmiReschedule by remember { mutableStateOf<EmiQuickAction?>(null) }
     val context = LocalContext.current
+    val hostActivity = context as? MainActivity
     val financeScope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         if (context.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED) {
@@ -895,6 +916,21 @@ private fun FinanceApp() {
     var importMessage by remember { mutableStateOf("") }
     var recategorizeProposals by remember { mutableStateOf<List<RecategorizeProposal>?>(null) }
     var importedPreview by remember { mutableStateOf<List<Transaction>>(emptyList()) }
+    LaunchedEffect(hostActivity?.pendingSharedPaymentText) {
+        val sharedText = hostActivity?.consumePendingSharedPaymentText() ?: return@LaunchedEffect
+        val candidate = UpiShareParser.parse(sharedText)
+        if (candidate == null) {
+            importedPreview = emptyList()
+            importMessage = "MoneyLog received the shared payment, but could not find a valid amount. No transaction was saved."
+        } else if (transactions.any { it.notificationKey == candidate.notificationKey }) {
+            importedPreview = emptyList()
+            importMessage = "This shared payment receipt was already imported. No duplicate was added."
+        } else {
+            importedPreview = listOf(candidate)
+            importMessage = "Payment details received. Review the amount, note and suggested category before importing."
+        }
+        tab = "Import transactions"
+    }
     val csvPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
@@ -1036,7 +1072,8 @@ private fun FinanceApp() {
                 .put("loanPrincipalReduction", t.loanPrincipalReduction).put("loanInterestPortion", t.loanInterestPortion)
                 .put("loanPaymentCounted", t.loanPaymentCounted).put("loanAllocationRecorded", t.loanAllocationRecorded)
                 .put("loanReceiptPrincipalAdded", t.loanReceiptPrincipalAdded)
-                .put("categoryOrigin", t.categoryOrigin).put("loanId", t.loanId)) }
+                .put("categoryOrigin", t.categoryOrigin).put("loanId", t.loanId)
+                .put("payeeName", t.payeeName).put("payeeContact", t.payeeContact).put("payeeUpiId", t.payeeUpiId)) }
             val loanArray = JSONArray()
             loans.forEach { l -> loanArray.put(JSONObject().put("id", l.id).put("lender", l.lender).put("balance", l.balance)
                 .put("emi", l.emi).put("due", l.due).put("annualRate", l.annualRate).put("originalPrincipal", l.originalPrincipal).put("paymentsMade", l.paymentsMade).put("totalPayments", l.totalPayments)
@@ -1102,7 +1139,8 @@ private fun FinanceApp() {
                     j.optString("captureStatus"), j.optString("paymentMethod", "Not set"), j.optString("notes"), j.optString("tag", ""), j.optString("loanLender", ""), j.optString("emiInstallmentDate", ""), j.optString("transactionKind", ""), j.optLong("loanPrincipalReduction", 0L),
                     j.optLong("loanInterestPortion", 0L), j.optBoolean("loanPaymentCounted", false),
                     j.optBoolean("loanAllocationRecorded", false), j.optLong("loanReceiptPrincipalAdded", 0L),
-                    j.optString("categoryOrigin", CategoryOrigin.UNKNOWN), j.optString("loanId", ""))
+                    j.optString("categoryOrigin", CategoryOrigin.UNKNOWN), j.optString("loanId", ""),
+                    j.optString("payeeName", ""), j.optString("payeeContact", ""), j.optString("payeeUpiId", ""))
             } }
         }
         val restoredLoans = root.optJSONArray("loans")?.let { a ->
@@ -7717,6 +7755,9 @@ private fun saveTransactions(context: android.content.Context, transactions: Lis
             put("loanReceiptPrincipalAdded", transaction.loanReceiptPrincipalAdded)
             put("categoryOrigin", transaction.categoryOrigin)
             put("loanId", transaction.loanId)
+            put("payeeName", transaction.payeeName)
+            put("payeeContact", transaction.payeeContact)
+            put("payeeUpiId", transaction.payeeUpiId)
         })
     }
     context.getSharedPreferences("open_finance_data", android.content.Context.MODE_PRIVATE)
@@ -7750,7 +7791,10 @@ private fun loadTransactions(context: android.content.Context): List<Transaction
             item.optBoolean("loanAllocationRecorded", false),
             item.optLong("loanReceiptPrincipalAdded", 0L),
             item.optString("categoryOrigin", CategoryOrigin.UNKNOWN),
-            item.optString("loanId", "")
+            item.optString("loanId", ""),
+            item.optString("payeeName", ""),
+            item.optString("payeeContact", ""),
+            item.optString("payeeUpiId", "")
         )
     }
 }.getOrNull()
@@ -7951,6 +7995,13 @@ private fun ImportTransactionsScreen(
         }
         item {
             InfoCard(
+                "Share a UPI payment receipt",
+                "In Google Pay, PhonePe, Paytm or another payment app, open the completed transaction and choose Share > MoneyLog. If the app shares receipt text containing the amount and note, MoneyLog will suggest a category. Review it before importing.",
+                Icons.Default.Share
+            )
+        }
+        item {
+            InfoCard(
                 "CSV import",
                 "Choose a bank statement CSV with columns such as Date, Description/Narration, Amount, and optionally Category or separate Debit and Credit columns. Duplicate transactions are skipped.",
                 Icons.Default.FolderOpen
@@ -7979,7 +8030,12 @@ private fun ImportTransactionsScreen(
         }
         if (message.isNotBlank()) item { Text(message, color = Ink) }
         if (preview.isNotEmpty()) {
-            item { Text("New SMS transactions are added automatically.", color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp) }
+            item {
+                Text(
+                    if (preview.any { it.source == "Payment app share" }) "Review shared payment" else "New SMS transactions are added automatically.",
+                    color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp
+                )
+            }
             items(preview.take(100)) { transaction ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -7997,6 +8053,12 @@ private fun ImportTransactionsScreen(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(transaction.title, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 2)
                             Text(transaction.date + " · " + transaction.category, color = Muted, fontSize = 12.sp)
+                            if (transaction.source == "Payment app share") {
+                                if (transaction.payeeName.isNotBlank()) Text("Recipient: " + transaction.payeeName, color = Muted, fontSize = 12.sp)
+                                if (transaction.payeeContact.isNotBlank()) Text("Contact: " + transaction.payeeContact, color = Muted, fontSize = 12.sp)
+                                if (transaction.payeeUpiId.isNotBlank()) Text("UPI ID: " + transaction.payeeUpiId, color = Muted, fontSize = 12.sp)
+                                Text("Note: " + transaction.notes, color = Muted, fontSize = 12.sp, maxLines = 3)
+                            }
                             Text(if (transaction.income) "Income" else "Expense", color = if (transaction.income) IncomeGreen else ExpenseRed, fontSize = 12.sp)
                         }
                         Text((if (transaction.income) "+" else "−") + Money.format(transaction.amount), color = if (transaction.income) IncomeGreen else ExpenseRed, fontWeight = FontWeight.Bold)
@@ -8007,7 +8069,9 @@ private fun ImportTransactionsScreen(
         }
         item {
             Text("New transactions ready: " + preview.size, color = Ink, fontWeight = FontWeight.SemiBold)
-            Button(onClick = onImport, enabled = preview.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Import reviewed transactions") }
+            Button(onClick = onImport, enabled = preview.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                Text(if (preview.any { it.source == "Payment app share" }) "Import shared payment" else "Import reviewed transactions")
+            }
         }
     }
 }
