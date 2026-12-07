@@ -44,7 +44,7 @@ class UpiShareParserTest {
 
     @Test
     fun withoutNoteExistingPayeeCategorizerCanStillSuggestPersonToPerson() {
-        val transaction = UpiShareParser.parse("Paid to Ravi Kumar\n₹250")
+        val transaction = UpiShareParser.parse("UPI payment\nPaid to Ravi Kumar\n₹250")
         assertNotNull(transaction)
         assertEquals(SmsCategories.PERSON_TO_PERSON, transaction!!.category)
     }
