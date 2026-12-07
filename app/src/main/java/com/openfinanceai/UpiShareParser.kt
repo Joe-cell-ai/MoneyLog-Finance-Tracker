@@ -4,47 +4,45 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.security.MessageDigest
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 
 /**
  * Parses user-shared payment receipts. Payment apps do not expose a common private-note API;
  * this parser only uses text the user explicitly shares with MoneyLog.
  */
 internal object UpiShareParser {
-    private val amountPattern = Regex("""(?i)(?:₹|rs\\.?|inr)\\s*([0-9][0-9,]*(?:\\.[0-9]{1,2})?)""")
+    private val amountPattern = Regex("""(?i)(?:₹|rs\.?|inr)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)""")
     private val notePatterns = listOf(
-        Regex("""(?im)^\\s*(?:add\\s+note|note|remarks?|message|description|purpose)\\s*[:：-]\\s*(.+?)\\s*$"""),
-        Regex("""(?im)^\\s*for\\s*[:：-]\\s*(.+?)\\s*$""")
+        Regex("""(?im)^\s*(?:add\s+note|note|remarks?|message|description|purpose)\s*[:：-]\s*(.+?)\s*$"""),
+        Regex("""(?im)^\s*for\s*[:：-]\s*(.+?)\s*$""")
     )
     private val payeePatterns = listOf(
-        Regex("""(?im)^\\s*(?:paid\\s+to|sent\\s+to|transferred\\s+to|recipient|payee|merchant)\\s*[:：-]?\\s*(.+?)\\s*$"""),
-        Regex("""(?im)^\\s*to\\s*[:：-]\\s*(.+?)\\s*$""")
+        Regex("""(?im)^\s*(?:paid\s+to|sent\s+to|transferred\s+to|recipient|payee|merchant)\s*[:：-]?\s*(.+?)\s*$"""),
+        Regex("""(?im)^\s*to\s*[:：-]\s*(.+?)\s*$""")
     )
-    private val isoDatePattern = Regex("""(?i)\\b(?:date|on)\\s*[:：-]?\\s*(20\\d{2}-\\d{2}-\\d{2})\\b""")
+    private val isoDatePattern = Regex("""(?i)\b(?:date|on)\s*[:：-]?\s*(20\d{2}-\d{2}-\d{2})\b""")
 
     private data class NoteRule(val category: String, val pattern: Regex)
 
     private val noteRules = listOf(
-        NoteRule("Household", Regex("""(?i)\\b(?:plywood|furniture|carpenter|woodwork|home\\s+improvement|bedroom|kitchen\\s+work|renovation|interior|paint|plumbing|hardware)\\b""")),
-        NoteRule(SmsCategories.FOOD, Regex("""(?i)\\b(?:grocer(?:y|ies)|vegetables|fruits|milk|provisions|supermarket)\\b""")),
-        NoteRule(SmsCategories.FOOD_DINING_OUT, Regex("""(?i)\\b(?:restaurant|dinner|lunch|breakfast|cafe|eating\\s+out)\\b""")),
-        NoteRule(SmsCategories.FOOD_TAKEOUT, Regex("""(?i)\\b(?:swiggy|zomato|food\\s+delivery|takeaway|takeout)\\b""")),
-        NoteRule(SmsCategories.ELECTRICITY, Regex("""(?i)\\b(?:electricity|power\\s+bill|bescom)\\b""")),
-        NoteRule(SmsCategories.WATER, Regex("""(?i)\\bwater\\s+bill\\b""")),
-        NoteRule(SmsCategories.GAS, Regex("""(?i)\\b(?:gas\\s+bill|cylinder)\\b""")),
-        NoteRule(SmsCategories.INTERNET, Regex("""(?i)\\b(?:internet|broadband|wifi)\\b""")),
-        NoteRule(SmsCategories.PHONE, Regex("""(?i)\\b(?:mobile\\s+recharge|phone\\s+bill)\\b""")),
-        NoteRule(SmsCategories.FUEL, Regex("""(?i)\\b(?:petrol|diesel|fuel)\\b""")),
-        NoteRule(SmsCategories.TAXI, Regex("""(?i)\\b(?:taxi|cab|ola|uber|rapido)\\b""")),
-        NoteRule(SmsCategories.PUBLIC_TRANSIT, Regex("""(?i)\\b(?:metro|bus\\s+ticket|train\\s+ticket)\\b""")),
-        NoteRule(SmsCategories.HEALTHCARE, Regex("""(?i)\\b(?:medicine|medical|pharmacy|hospital|doctor)\\b""")),
-        NoteRule(SmsCategories.EDUCATION, Regex("""(?i)\\b(?:school|college|tuition|course\\s+fee|education)\\b""")),
-        NoteRule(SmsCategories.INSURANCE, Regex("""(?i)\\b(?:insurance|premium)\\b""")),
-        NoteRule(SmsCategories.CREDIT_CARD_BILL, Regex("""(?i)\\b(?:credit\\s+card\\s+bill|card\\s+payment)\\b""")),
-        NoteRule(SmsCategories.SHOPPING, Regex("""(?i)\\b(?:shopping|clothes|clothing|electronics|purchase|online\\s+order)\\b""")),
-        NoteRule(SmsCategories.TRAVEL, Regex("""(?i)\\b(?:hotel|flight|travel|trip|booking)\\b""")),
-        NoteRule("Rent", Regex("""(?i)\\b(?:rent|house\\s+rent)\\b"""))
+        NoteRule("Household", Regex("""(?i)\b(?:plywood|furniture|carpenter|woodwork|home\s+improvement|bedroom|kitchen\s+work|renovation|interior|paint|plumbing|hardware)\b""")),
+        NoteRule(SmsCategories.FOOD, Regex("""(?i)\b(?:grocer(?:y|ies)|vegetables|fruits|milk|provisions|supermarket)\b""")),
+        NoteRule(SmsCategories.FOOD_DINING_OUT, Regex("""(?i)\b(?:restaurant|dinner|lunch|breakfast|cafe|eating\s+out)\b""")),
+        NoteRule(SmsCategories.FOOD_TAKEOUT, Regex("""(?i)\b(?:swiggy|zomato|food\s+delivery|takeaway|takeout)\b""")),
+        NoteRule(SmsCategories.ELECTRICITY, Regex("""(?i)\b(?:electricity|power\s+bill|bescom)\b""")),
+        NoteRule(SmsCategories.WATER, Regex("""(?i)\bwater\s+bill\b""")),
+        NoteRule(SmsCategories.GAS, Regex("""(?i)\b(?:gas\s+bill|cylinder)\b""")),
+        NoteRule(SmsCategories.INTERNET, Regex("""(?i)\b(?:internet|broadband|wifi)\b""")),
+        NoteRule(SmsCategories.PHONE, Regex("""(?i)\b(?:mobile\s+recharge|phone\s+bill)\b""")),
+        NoteRule(SmsCategories.FUEL, Regex("""(?i)\b(?:petrol|diesel|fuel)\b""")),
+        NoteRule(SmsCategories.TAXI, Regex("""(?i)\b(?:taxi|cab|ola|uber|rapido)\b""")),
+        NoteRule(SmsCategories.PUBLIC_TRANSIT, Regex("""(?i)\b(?:metro|bus\s+ticket|train\s+ticket)\b""")),
+        NoteRule(SmsCategories.HEALTHCARE, Regex("""(?i)\b(?:medicine|medical|pharmacy|hospital|doctor)\b""")),
+        NoteRule(SmsCategories.EDUCATION, Regex("""(?i)\b(?:school|college|tuition|course\s+fee|education)\b""")),
+        NoteRule(SmsCategories.INSURANCE, Regex("""(?i)\b(?:insurance|premium)\b""")),
+        NoteRule(SmsCategories.CREDIT_CARD_BILL, Regex("""(?i)\b(?:credit\s+card\s+bill|card\s+payment)\b""")),
+        NoteRule(SmsCategories.SHOPPING, Regex("""(?i)\b(?:shopping|clothes|clothing|electronics|purchase|online\s+order)\b""")),
+        NoteRule(SmsCategories.TRAVEL, Regex("""(?i)\b(?:hotel|flight|travel|trip|booking)\b""")),
+        NoteRule("Rent", Regex("""(?i)\b(?:rent|house\s+rent)\b"""))
     )
 
     /** Returns a reviewable transaction candidate, never saves it automatically. */
