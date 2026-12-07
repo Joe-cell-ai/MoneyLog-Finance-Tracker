@@ -7987,6 +7987,13 @@ private fun ImportTransactionsScreen(
         }
         item {
             InfoCard(
+                "Share a UPI payment receipt",
+                "In Google Pay, PhonePe, Paytm or another payment app, open the completed transaction and choose Share > MoneyLog. If the app shares receipt text containing the amount and note, MoneyLog will suggest a category. Review it before importing.",
+                Icons.Default.Share
+            )
+        }
+        item {
+            InfoCard(
                 "CSV import",
                 "Choose a bank statement CSV with columns such as Date, Description/Narration, Amount, and optionally Category or separate Debit and Credit columns. Duplicate transactions are skipped.",
                 Icons.Default.FolderOpen
@@ -8015,7 +8022,12 @@ private fun ImportTransactionsScreen(
         }
         if (message.isNotBlank()) item { Text(message, color = Ink) }
         if (preview.isNotEmpty()) {
-            item { Text("New SMS transactions are added automatically.", color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp) }
+            item {
+                Text(
+                    if (preview.any { it.source == "Payment app share" }) "Review shared payment" else "New SMS transactions are added automatically.",
+                    color = Ink, fontWeight = FontWeight.Bold, fontSize = 18.sp
+                )
+            }
             items(preview.take(100)) { transaction ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
@@ -8033,6 +8045,9 @@ private fun ImportTransactionsScreen(
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(transaction.title, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 2)
                             Text(transaction.date + " · " + transaction.category, color = Muted, fontSize = 12.sp)
+                            if (transaction.source == "Payment app share") {
+                                Text("Note: " + transaction.notes, color = Muted, fontSize = 12.sp, maxLines = 3)
+                            }
                             Text(if (transaction.income) "Income" else "Expense", color = if (transaction.income) IncomeGreen else ExpenseRed, fontSize = 12.sp)
                         }
                         Text((if (transaction.income) "+" else "−") + Money.format(transaction.amount), color = if (transaction.income) IncomeGreen else ExpenseRed, fontWeight = FontWeight.Bold)
@@ -8043,7 +8058,9 @@ private fun ImportTransactionsScreen(
         }
         item {
             Text("New transactions ready: " + preview.size, color = Ink, fontWeight = FontWeight.SemiBold)
-            Button(onClick = onImport, enabled = preview.isNotEmpty(), modifier = Modifier.fillMaxWidth()) { Text("Import reviewed transactions") }
+            Button(onClick = onImport, enabled = preview.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
+                Text(if (preview.any { it.source == "Payment app share" }) "Import shared payment" else "Import reviewed transactions")
+            }
         }
     }
 }
