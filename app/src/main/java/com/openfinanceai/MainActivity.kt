@@ -8054,6 +8054,9 @@ private fun ImportTransactionsScreen(
                             Text(transaction.title, color = Ink, fontWeight = FontWeight.SemiBold, maxLines = 2)
                             Text(transaction.date + " · " + transaction.category, color = Muted, fontSize = 12.sp)
                             if (transaction.source == "Payment app share") {
+                                if (transaction.payeeName.isNotBlank()) Text("Recipient: " + transaction.payeeName, color = Muted, fontSize = 12.sp)
+                                if (transaction.payeeContact.isNotBlank()) Text("Contact: " + transaction.payeeContact, color = Muted, fontSize = 12.sp)
+                                if (transaction.payeeUpiId.isNotBlank()) Text("UPI ID: " + transaction.payeeUpiId, color = Muted, fontSize = 12.sp)
                                 Text("Note: " + transaction.notes, color = Muted, fontSize = 12.sp, maxLines = 3)
                             }
                             Text(if (transaction.income) "Income" else "Expense", color = if (transaction.income) IncomeGreen else ExpenseRed, fontSize = 12.sp)
