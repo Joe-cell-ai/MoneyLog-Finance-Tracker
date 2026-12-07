@@ -715,6 +715,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        pendingSharedPaymentText = sharedPaymentText(intent)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 9001)
         }
@@ -728,6 +729,12 @@ class MainActivity : FragmentActivity() {
         }
         AppLockRuntime.isLocked = AppLockRuntime.isConfigured(this)
         setContent { FinanceApp() }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingSharedPaymentText = sharedPaymentText(intent)
     }
 
     override fun onStop() {
@@ -773,6 +780,7 @@ private fun FinanceApp() {
     var emiRescheduleDate by remember { mutableStateOf("") }
     var showEmiReschedule by remember { mutableStateOf<EmiQuickAction?>(null) }
     val context = LocalContext.current
+    val hostActivity = context as? MainActivity
     val financeScope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         if (context.checkSelfPermission(Manifest.permission.READ_SMS) == PackageManager.PERMISSION_GRANTED) {
@@ -908,6 +916,21 @@ private fun FinanceApp() {
     var importMessage by remember { mutableStateOf("") }
     var recategorizeProposals by remember { mutableStateOf<List<RecategorizeProposal>?>(null) }
     var importedPreview by remember { mutableStateOf<List<Transaction>>(emptyList()) }
+    LaunchedEffect(hostActivity?.pendingSharedPaymentText) {
+        val sharedText = hostActivity?.consumePendingSharedPaymentText() ?: return@LaunchedEffect
+        val candidate = UpiShareParser.parse(sharedText)
+        if (candidate == null) {
+            importedPreview = emptyList()
+            importMessage = "MoneyLog received the shared payment, but could not find a valid amount. No transaction was saved."
+        } else if (transactions.any { it.notificationKey == candidate.notificationKey }) {
+            importedPreview = emptyList()
+            importMessage = "This shared payment receipt was already imported. No duplicate was added."
+        } else {
+            importedPreview = listOf(candidate)
+            importMessage = "Payment details received. Review the amount, note and suggested category before importing."
+        }
+        tab = "Import transactions"
+    }
     val csvPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             runCatching {
