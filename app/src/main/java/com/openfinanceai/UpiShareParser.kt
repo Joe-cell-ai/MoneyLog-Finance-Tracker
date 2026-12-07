@@ -42,7 +42,7 @@ internal object UpiShareParser {
         NoteRule(SmsCategories.CREDIT_CARD_BILL, Regex("""(?i)\b(?:credit\s+card\s+bill|card\s+payment)\b""")),
         NoteRule(SmsCategories.SHOPPING, Regex("""(?i)\b(?:shopping|clothes|clothing|electronics|purchase|online\s+order)\b""")),
         NoteRule(SmsCategories.TRAVEL, Regex("""(?i)\b(?:hotel|flight|travel|trip|booking)\b""")),
-        NoteRule("Rent", Regex("""(?i)\b(?:rent|house\s+rent)\b"""))
+        NoteRule("Household", Regex("""(?i)\b(?:rent|house\s+rent)\b"""))
     )
 
     /** Returns a reviewable transaction candidate, never saves it automatically. */
