@@ -19,6 +19,9 @@ internal object UpiShareParser {
         Regex("""(?im)^\s*(?:paid\s+to|sent\s+to|transferred\s+to|recipient|payee|merchant)\s*[:：-]?\s*(.+?)\s*$"""),
         Regex("""(?im)^\s*to\s*[:：-]\s*(.+?)\s*$""")
     )
+    private val upiIdPattern = Regex("""(?i)\b[a-z0-9][a-z0-9._-]{1,}@[a-z][a-z0-9.-]{1,}\b""")
+    private val phonePattern = Regex("""(?<!\d)(?:\+91[- ]?)?[6-9]\d{9}(?!\d)""")
+    private val namedPayeePattern = Regex("""(?im)^\s*(?:name|paid\s+to|sent\s+to|recipient|payee)\s*[:：-]?\s*([^\n]+?)\s*$""")
     private val isoDatePattern = Regex("""(?i)\b(?:date|on)\s*[:：-]?\s*(20\d{2}-\d{2}-\d{2})\b""")
 
     private data class NoteRule(val category: String, val pattern: Regex)
@@ -62,6 +65,14 @@ internal object UpiShareParser {
         val payee = payeePatterns.firstNotNullOfOrNull { pattern ->
             pattern.find(text)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
         }.orEmpty().take(100)
+        val upiId = upiIdPattern.find(text)?.value.orEmpty()
+        val payeeContact = phonePattern.find(text)?.value.orEmpty()
+        val payeeName = (namedPayeePattern.find(text)?.groupValues?.getOrNull(1) ?: payee)
+            .orEmpty()
+            .replace(upiId, "")
+            .replace(phonePattern, "")
+            .trim(' ', '-', ':', '(', ')')
+            .take(100)
 
         val category = if (note.isNotBlank()) {
             noteRules.firstOrNull { it.pattern.containsMatchIn(note) }?.category ?: SmsCategories.OTHER
@@ -94,7 +105,10 @@ internal object UpiShareParser {
             captureStatus = "shared",
             paymentMethod = "UPI",
             notes = note.ifBlank { "Shared payment receipt; add a purpose note if needed." },
-            categoryOrigin = CategoryOrigin.AUTO
+            categoryOrigin = CategoryOrigin.AUTO,
+            payeeName = payeeName,
+            payeeContact = payeeContact,
+            payeeUpiId = upiId
         )
     }
 }
