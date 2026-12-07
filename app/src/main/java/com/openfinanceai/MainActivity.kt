@@ -648,6 +648,19 @@ private fun scheduleAutomaticBackup(context: Context, updateExisting: Boolean = 
 }
 
 class MainActivity : FragmentActivity() {
+    var pendingSharedPaymentText by mutableStateOf<String?>(null)
+        private set
+
+    fun consumePendingSharedPaymentText(): String? {
+        val shared = pendingSharedPaymentText
+        pendingSharedPaymentText = null
+        return shared
+    }
+
+    private fun sharedPaymentText(intent: Intent?): String? {
+        if (intent?.action != Intent.ACTION_SEND) return null
+        return intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
+    }
     fun authenticateDevice() {
         if (!AppLockRuntime.isLocked) return
         val biometricManager = BiometricManager.from(this)
