@@ -1138,72 +1138,13 @@ private fun FinanceApp() {
     }
     val backupExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) runCatching {
-            CreditCardBills.read(context)
-            val root = JSONObject().put("format", "open-finance-backup").put("version", 1)
-            val transactionArray = JSONArray()
-            transactions.forEach { t -> transactionArray.put(JSONObject()
-                .put("title", t.title).put("category", t.category).put("date", t.date)
-                .put("amount", t.amount).put("income", t.income).put("source", t.source)
-                .put("notificationKey", t.notificationKey).put("captureStatus", t.captureStatus)
-                .put("paymentMethod", t.paymentMethod).put("notes", t.notes).put("tag", t.tag)
-                .put("loanLender", t.loanLender).put("emiInstallmentDate", t.emiInstallmentDate).put("transactionKind", t.transactionKind)
-                .put("loanPrincipalReduction", t.loanPrincipalReduction).put("loanInterestPortion", t.loanInterestPortion)
-                .put("loanPaymentCounted", t.loanPaymentCounted).put("loanAllocationRecorded", t.loanAllocationRecorded)
-                .put("loanReceiptPrincipalAdded", t.loanReceiptPrincipalAdded)
-                .put("categoryOrigin", t.categoryOrigin).put("loanId", t.loanId)
-                .put("payeeName", t.payeeName).put("payeeContact", t.payeeContact).put("payeeUpiId", t.payeeUpiId)) }
-            val loanArray = JSONArray()
-            loans.forEach { l -> loanArray.put(JSONObject().put("id", l.id).put("lender", l.lender).put("balance", l.balance)
-                .put("emi", l.emi).put("due", l.due).put("annualRate", l.annualRate).put("originalPrincipal", l.originalPrincipal).put("paymentsMade", l.paymentsMade).put("totalPayments", l.totalPayments)
-                .put("borrowerName", l.borrowerName).put("agreementNumber", l.agreementNumber).put("loanNumber", l.loanNumber).put("startDate", l.startDate)) }
-            val prefs = context.getSharedPreferences("open_finance_data", android.content.Context.MODE_PRIVATE)
-            val savedCategories = runCatching { JSONArray(prefs.getString("custom_categories", "[]") ?: "[]") }.getOrDefault(JSONArray())
-            val savedTags = runCatching { JSONArray(prefs.getString("custom_tags", "[]") ?: "[]") }.getOrDefault(JSONArray())
-            val bankSchedules = JSONObject()
-            prefs.all.keys.filter { it.startsWith("bank_schedule_") }.forEach { key ->
-                runCatching { bankSchedules.put(key, JSONArray(prefs.getString(key, "[]") ?: "[]")) }
-            }
-            val loanMetadata = JSONObject()
-            prefs.all.keys.filter { it.startsWith("loan_document_metadata_") }.forEach { key ->
-                loanMetadata.put(key, prefs.getString(key, "{}") ?: "{}")
-            }
-            val emiPreferences = JSONObject()
-            prefs.all.keys.filter { key -> key.startsWith("emi_status_") || key.startsWith("emi_amount_") || key.startsWith("emi_rescheduled_") }.forEach { key ->
-                when (val value = prefs.all[key]) {
-                    is Number -> emiPreferences.put(key, value.toLong())
-                    is String -> emiPreferences.put(key, value)
-                }
-            }
-            root.put("transactions", transactionArray)
-                .put("loans", loanArray)
-                .put("moneyNotes", runCatching { JSONArray(prefs.getString("money_notes", "[]") ?: "[]") }.getOrDefault(JSONArray()))
-                .put("bankSchedules", bankSchedules)
-                .put("loanDocumentMetadata", loanMetadata)
-                .put("emiPreferences", emiPreferences)
-                .put("categories", savedCategories)
-                .put("tags", savedTags)
-                .put("creditCards", runCatching { JSONArray(prefs.getString("cc_cards_v2", "[]") ?: "[]") }.getOrDefault(JSONArray()))
-                .put("creditCardBills", runCatching { JSONArray(prefs.getString("cc_bills_v2", "[]") ?: "[]") }.getOrDefault(JSONArray()))
-                .put("creditCardPayments", runCatching { JSONArray(prefs.getString("cc_payments_v2", "[]") ?: "[]") }.getOrDefault(JSONArray()))
-                .put("creditCardAmountUnit", "PAISE")
-                .put("creditCardReminders", JSONObject()
-                    .put("7Days", prefs.getBoolean("cc_reminder_7", true))
-                    .put("3Days", prefs.getBoolean("cc_reminder_3", true))
-                    .put("1Day", prefs.getBoolean("cc_reminder_1", true)))
-                .put("appearanceTheme", prefs.getString("appearance_theme", "Light"))
-                .put("appearanceCurrency", prefs.getString("appearance_currency", "INR (₹)"))
-                .put("appearanceAccent", prefs.getString("appearance_accent", "Green"))
-                .put("appearanceLayout", prefs.getString("appearance_layout", "Comfortable"))
-                .put("appearanceFontSize", prefs.getString("appearance_font_size", "Medium"))
-                .put("appearanceCustomAccent", prefs.getString("appearance_custom_accent", "#9333EA"))
-                .put("settingsBudgetAlerts", prefs.getBoolean("settings_budget_alerts", true))
-                .put("settingsEmiReminders", prefs.getBoolean("settings_emi_reminders", true))
-                .put("settingsMonthlySummary", prefs.getBoolean("settings_monthly_summary", false))
-                .put("userReportedCreditScore", prefs.getInt("user_reported_credit_score", 0))
-                .put("monthlyCategoryBudgets", JSONObject(prefs.getString("monthly_category_budgets", "{}") ?: "{}"))
-                .put("monthlyCategoryBudgetsByMonth", JSONObject(prefs.getString("monthly_category_budgets_by_month", "{}") ?: "{}"))
-            context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(root.toString(2)) }
+            val payload = MoneyLogBackupPayload.create(context).toString(2)
+            context.contentResolver.openOutputStream(uri, "wt")?.bufferedWriter()?.use { it.write(payload) }
                 ?: error("Could not write the backup file.")
+            val verified = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                ?: error("Could not verify the backup file.")
+            check(JSONObject(verified).optString("format") == "open-finance-backup") { "Backup verification failed." }
+            importMessage = "MoneyLog_Backup.json saved and verified. Use the same filename when updating your backup."
         }.onFailure { importMessage = it.message ?: "Backup export failed." }
     }
     fun restoreBackupJson(raw: String): Boolean {
@@ -1437,7 +1378,7 @@ private fun FinanceApp() {
                     "Categories" -> CategoriesScreen(transactions = transactions, onCategoriesChanged = { categoryRefreshToken++ })
                     "Tag Management" -> TagManagementScreen(transactions = transactions, onBack = { tab = "Settings" })
                     "Backup & Export" -> BackupSecurityScreen(
-                        onExportBackup = { backupExportLauncher.launch("open-finance-backup.json") },
+                        onExportBackup = { backupExportLauncher.launch("MoneyLog_Backup.json") },
                         onConnectDrive = { openGoogleDriveForConnection() },
                         onConnectOneDrive = { beginOneDriveConnection() },
                         onDisconnectOneDrive = {
