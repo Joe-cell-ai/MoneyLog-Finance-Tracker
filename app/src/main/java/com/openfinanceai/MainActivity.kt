@@ -925,6 +925,26 @@ private fun FinanceApp() {
     var transactions by remember {
         mutableStateOf(loadTransactions(context) ?: emptyList())
     }
+    DisposableEffect(context) {
+        val smsImportReceiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                transactions = loadTransactions(context) ?: transactions
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            smsImportReceiver,
+            IntentFilter(SmsAutoImportReceiver.ACTION_IMPORTED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose { runCatching { context.unregisterReceiver(smsImportReceiver) } }
+    }
+    var moneyNotes by remember { mutableStateOf(loadMoneyNotes(context)) }
+    LaunchedEffect(moneyNotes) { saveMoneyNotes(context, moneyNotes) }
+    var selectedLoan by remember { mutableStateOf<Loan?>(null) }
+    var importMessage by remember { mutableStateOf("") }
+    var recategorizeProposals by remember { mutableStateOf<List<RecategorizeProposal>?>(null) }
+    var importedPreview by remember { mutableStateOf<List<Transaction>>(emptyList()) }
     fun processSharedReceipt(candidate: Transaction) {
         val matches = ReceiptTransactionMatcher.findSmsMatch(candidate, transactions)
         when (matches.size) {
@@ -957,26 +977,6 @@ private fun FinanceApp() {
             }
         }
     }
-    DisposableEffect(context) {
-        val smsImportReceiver = object : BroadcastReceiver() {
-            override fun onReceive(receiverContext: Context?, intent: Intent?) {
-                transactions = loadTransactions(context) ?: transactions
-            }
-        }
-        ContextCompat.registerReceiver(
-            context,
-            smsImportReceiver,
-            IntentFilter(SmsAutoImportReceiver.ACTION_IMPORTED),
-            ContextCompat.RECEIVER_NOT_EXPORTED
-        )
-        onDispose { runCatching { context.unregisterReceiver(smsImportReceiver) } }
-    }
-    var moneyNotes by remember { mutableStateOf(loadMoneyNotes(context)) }
-    LaunchedEffect(moneyNotes) { saveMoneyNotes(context, moneyNotes) }
-    var selectedLoan by remember { mutableStateOf<Loan?>(null) }
-    var importMessage by remember { mutableStateOf("") }
-    var recategorizeProposals by remember { mutableStateOf<List<RecategorizeProposal>?>(null) }
-    var importedPreview by remember { mutableStateOf<List<Transaction>>(emptyList()) }
     val receiptImportScope = rememberCoroutineScope()
     LaunchedEffect(hostActivity?.pendingSharedPaymentText) {
         val sharedText = hostActivity?.consumePendingSharedPaymentText() ?: return@LaunchedEffect
