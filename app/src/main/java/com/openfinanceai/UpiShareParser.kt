@@ -69,7 +69,7 @@ internal object UpiShareParser {
         val unlabelledReceiptNote = run {
             val afterAmount = text.substring(amountPattern.find(text)?.range?.last?.plus(1) ?: text.length)
             afterAmount.lineSequence()
-                .map { it.trim().trimStart('✎', '✏', '🖉', '•').trim() }
+                .map { it.trim().trimStart('✎', '✏', '•').trim() }
                 .firstOrNull { line ->
                     line.isNotBlank() &&
                         !Regex("""(?i)^(?:txn(?:\s*id)?|transaction\s*id|upi\s*ref(?:erence)?|date|time|paid\s+using|powered\s+by)\b""").containsMatchIn(line) &&
