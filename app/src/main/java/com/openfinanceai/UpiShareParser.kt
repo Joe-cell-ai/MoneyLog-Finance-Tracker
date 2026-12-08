@@ -26,6 +26,7 @@ internal object UpiShareParser {
     private val upiIdPattern = Regex("""(?i)\b[a-z0-9][a-z0-9._-]{1,}@[a-z][a-z0-9.-]{1,}\b""")
     private val phonePattern = Regex("""(?<!\d)(?:\+91[- ]?)?[6-9]\d{9}(?!\d)""")
     private val namedPayeePattern = Regex("""(?im)^\s*(?:name|paid\s+to|sent\s+to|recipient|payee)\s*[:：-]?\s*([^\n]+?)\s*$""")
+    private val referencePattern = Regex("""(?i)\b(?:txn(?:\s*id)?|transaction\s*id|upi\s*ref(?:erence)?(?:\s*(?:no|number))?|rrn|utr)\s*[:：#-]?\s*([A-Z0-9]{8,})\b""")
     private val isoDatePattern = Regex("""(?i)\b(?:date|on)\s*[:：-]?\s*(20\d{2}-\d{2}-\d{2})\b""")
     private val receiptDatePattern = Regex("""(?i)\b(\d{1,2}\s+[A-Za-z]{3,9}\s+20\d{2})(?:,\s*\d{1,2}:\d{2}\s*[AP]M)?\b""")
 
@@ -115,6 +116,7 @@ internal object UpiShareParser {
             }
         } ?: "Today"
         val title = payee.takeIf { it.isNotBlank() }?.let { "UPI payment · $it" } ?: "UPI payment"
+        val reference = referencePattern.find(text)?.groupValues?.getOrNull(1).orEmpty()
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(text.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
@@ -126,7 +128,7 @@ internal object UpiShareParser {
             amount = amount,
             income = false,
             source = "Payment app share",
-            notificationKey = "upi-share:$digest",
+            notificationKey = "upi-share:$digest" + reference.takeIf { it.isNotBlank() }?.let { ":ref:$it" }.orEmpty(),
             captureStatus = "shared",
             paymentMethod = "UPI",
             notes = note.ifBlank { "Shared payment receipt; add a purpose note if needed." },
