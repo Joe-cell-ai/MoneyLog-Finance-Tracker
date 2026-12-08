@@ -951,6 +951,7 @@ private fun FinanceApp() {
     var importMessage by remember { mutableStateOf("") }
     var recategorizeProposals by remember { mutableStateOf<List<RecategorizeProposal>?>(null) }
     var importedPreview by remember { mutableStateOf<List<Transaction>>(emptyList()) }
+    val receiptImportScope = rememberCoroutineScope()
     LaunchedEffect(hostActivity?.pendingSharedPaymentText) {
         val sharedText = hostActivity?.consumePendingSharedPaymentText() ?: return@LaunchedEffect
         val candidate = UpiShareParser.parse(sharedText)
@@ -998,6 +999,24 @@ private fun FinanceApp() {
                 importedPreview = emptyList()
                 importMessage = it.message ?: "Could not import this CSV file."
             }
+        }
+    }
+    val receiptPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) receiptImportScope.launch {
+            val extractedText = runCatching { UpiReceiptTextExtractor.extract(context, uri) }
+            val candidate = extractedText.getOrNull()?.let { UpiShareParser.parse(it) }
+            if (candidate == null) {
+                importedPreview = emptyList()
+                importMessage = extractedText.exceptionOrNull()?.message
+                    ?: "No payment amount could be detected in this receipt. No transaction was saved."
+            } else if (transactions.any { it.notificationKey == candidate.notificationKey }) {
+                importedPreview = emptyList()
+                importMessage = "This receipt was already imported. No duplicate was added."
+            } else {
+                importedPreview = listOf(candidate)
+                importMessage = "Receipt extracted. Review the amount, payee, note and category before importing."
+            }
+            tab = "Import transactions"
         }
     }
     fun scanBankSms() {
@@ -1500,6 +1519,7 @@ private fun FinanceApp() {
                         message = importMessage,
                         preview = importedPreview,
                         onChooseFile = { csvPicker.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel")) },
+                        onChooseReceipt = { receiptPicker.launch(arrayOf("image/*", "application/pdf")) },
                         onReviewRecategorize = {
                             val proposals = SmsRecategorizer.propose(transactions, SmsTransactionImporter.ownAccountKeys(context))
                             if (proposals.isEmpty()) {
@@ -8007,6 +8027,7 @@ private fun ImportTransactionsScreen(
     message: String,
     preview: List<Transaction>,
     onChooseFile: () -> Unit,
+    onChooseReceipt: () -> Unit,
     onReviewRecategorize: () -> Unit,
     onScanSms: () -> Unit,
     onOpenAppSettings: () -> Unit,
@@ -8047,10 +8068,17 @@ private fun ImportTransactionsScreen(
         }
         item {
             InfoCard(
-                "Share a UPI payment receipt",
-                "In Google Pay, PhonePe, Paytm or another payment app, open the completed transaction and choose Share > MoneyLog. If the app shares receipt text containing the amount and note, MoneyLog will suggest a category. Review it before importing.",
+                "Import a UPI payment receipt",
+                "Share a completed receipt from any UPI app to MoneyLog, or choose an image or PDF below. MoneyLog reads the receipt on this device and suggests the amount, payee and category for your review.",
                 Icons.Default.Share
             )
+        }
+        item {
+            OutlinedButton(onClick = onChooseReceipt, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.ReceiptLong, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Choose receipt image or PDF")
+            }
         }
         item {
             InfoCard(
