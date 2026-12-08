@@ -9,12 +9,14 @@ internal object ReceiptTransactionMatcher {
     fun findSmsMatch(candidate: Transaction, transactions: List<Transaction>): List<Int> {
         if (candidate.amount <= 0L || candidate.date == "Today") return emptyList()
         val receiptDate = normalizeDate(candidate.date) ?: return emptyList()
+        val reference = Regex("""(?i):ref:([A-Z0-9]{8,})\b""").find(candidate.notificationKey)?.groupValues?.getOrNull(1).orEmpty()
         val recipient = normalize(candidate.payeeName)
         val upi = normalize(candidate.payeeUpiId)
         return transactions.mapIndexedNotNull { index, row ->
             if (!row.source.equals("SMS auto import", ignoreCase = true)) return@mapIndexedNotNull null
             if (row.income || row.amount != candidate.amount) return@mapIndexedNotNull null
             if (normalizeDate(row.date) != receiptDate) return@mapIndexedNotNull null
+            if (reference.isNotBlank() && row.notes.contains(reference, ignoreCase = true)) return@mapIndexedNotNull index
             val existingPayee = normalize(row.title.removePrefix("To ").removePrefix("to "))
             val payeeAgrees = recipient.isBlank() || existingPayee.isBlank() ||
                 existingPayee.contains(recipient) || recipient.contains(existingPayee)
