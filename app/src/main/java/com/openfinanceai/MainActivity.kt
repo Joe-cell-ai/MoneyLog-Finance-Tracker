@@ -5,6 +5,7 @@ package com.openfinanceai
 import android.os.Bundle
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
 import android.provider.Settings
@@ -650,6 +651,8 @@ private fun scheduleAutomaticBackup(context: Context, updateExisting: Boolean = 
 class MainActivity : FragmentActivity() {
     var pendingSharedPaymentText by mutableStateOf<String?>(null)
         private set
+    var pendingSharedPaymentUri by mutableStateOf<Uri?>(null)
+        private set
 
     fun consumePendingSharedPaymentText(): String? {
         val shared = pendingSharedPaymentText
@@ -657,9 +660,30 @@ class MainActivity : FragmentActivity() {
         return shared
     }
 
+    fun consumePendingSharedPaymentUri(): Uri? {
+        val shared = pendingSharedPaymentUri
+        pendingSharedPaymentUri = null
+        return shared
+    }
+
     private fun sharedPaymentText(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_SEND) return null
         return intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
+    }
+
+    private fun sharedPaymentUri(intent: Intent?): Uri? {
+        if (intent?.action != Intent.ACTION_SEND && intent?.action != Intent.ACTION_SEND_MULTIPLE) return null
+        intent.clipData?.let { clip ->
+            for (index in 0 until clip.itemCount) {
+                clip.getItemAt(index).uri?.let { return it }
+            }
+        }
+        return if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+        }
     }
     fun authenticateDevice() {
         if (!AppLockRuntime.isLocked) return
@@ -716,6 +740,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingSharedPaymentText = sharedPaymentText(intent)
+        pendingSharedPaymentUri = if (pendingSharedPaymentText == null) sharedPaymentUri(intent) else null
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 9001)
         }
@@ -735,6 +760,7 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingSharedPaymentText = sharedPaymentText(intent)
+        pendingSharedPaymentUri = if (pendingSharedPaymentText == null) sharedPaymentUri(intent) else null
     }
 
     override fun onStop() {
@@ -928,6 +954,23 @@ private fun FinanceApp() {
         } else {
             importedPreview = listOf(candidate)
             importMessage = "Payment details received. Review the amount, note and suggested category before importing."
+        }
+        tab = "Import transactions"
+    }
+    LaunchedEffect(hostActivity?.pendingSharedPaymentUri) {
+        val sharedUri = hostActivity?.consumePendingSharedPaymentUri() ?: return@LaunchedEffect
+        val extractedText = runCatching { UpiReceiptTextExtractor.extract(context, sharedUri) }
+        val candidate = extractedText.getOrNull()?.let { UpiShareParser.parse(it) }
+        if (candidate == null) {
+            importedPreview = emptyList()
+            importMessage = extractedText.exceptionOrNull()?.message
+                ?: "MoneyLog could not find a payment amount in this receipt. No transaction was saved."
+        } else if (transactions.any { it.notificationKey == candidate.notificationKey }) {
+            importedPreview = emptyList()
+            importMessage = "This shared payment receipt was already imported. No duplicate was added."
+        } else {
+            importedPreview = listOf(candidate)
+            importMessage = "Receipt text extracted. Review the amount, payee, note and suggested category before importing."
         }
         tab = "Import transactions"
     }
