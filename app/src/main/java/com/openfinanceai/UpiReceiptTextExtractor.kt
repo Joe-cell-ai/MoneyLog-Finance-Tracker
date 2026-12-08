@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Extracts only receipt content explicitly shared or selected by the user. */
+// Image OCR and scanned-PDF OCR are performed locally; source files remain in app cache only.
 internal object UpiReceiptTextExtractor {
     suspend fun extract(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
         val mime = context.contentResolver.getType(uri).orEmpty().lowercase()
