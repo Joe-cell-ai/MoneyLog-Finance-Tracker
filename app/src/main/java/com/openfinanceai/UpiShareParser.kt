@@ -93,7 +93,7 @@ internal object UpiShareParser {
             .take(100)
 
         val category = if (note.isNotBlank()) {
-            noteRules.firstOrNull { it.pattern.containsMatchIn(note) }?.category ?: SmsCategories.OTHER
+            TransactionNoteCategorizer.categorize(note) ?: SmsCategories.OTHER
         } else {
             SmsCategorizer.categorize(
                 SmsCategoryInput(
