@@ -23,6 +23,12 @@ class ReceiptTransactionMatcherTest {
         assertEquals(listOf(0), ReceiptTransactionMatcher.findSmsMatch(receipt(), listOf(sms())))
     }
 
+    @Test fun exactUpiReferenceCanMatchEvenWhenRecipientTextDiffers() {
+        val receiptWithReference = receipt().copy(notificationKey = "upi-share:digest:ref:670721619598")
+        val smsWithReference = sms("Bank SMS transaction").copy(notes = "Imported from SMS. UPI reference: 670721619598.")
+        assertEquals(listOf(0), ReceiptTransactionMatcher.findSmsMatch(receiptWithReference, listOf(smsWithReference)))
+    }
+
     @Test fun doesNotMatchDifferentDateOrAmount() {
         assertTrue(ReceiptTransactionMatcher.findSmsMatch(receipt(), listOf(sms().copy(date = "2026-12-06"))).isEmpty())
         assertTrue(ReceiptTransactionMatcher.findSmsMatch(receipt(), listOf(sms().copy(amount = 9999L))).isEmpty())
