@@ -30,6 +30,7 @@ internal object TransactionNoteCategorizer {
         rule(SmsCategories.CREDIT_CARD_BILL, """\b(?:credit\s*card\s+bill|card\s+payment|card\s+dues)\b"""),
         rule(SmsCategories.SHOPPING, """\b(?:shopping|clothes|clothing|electronics|purchase|online\s+order)\b"""),
         rule(SmsCategories.LEISURE, """\b(?:movie|cinema|entertainment|game|concert|bookmyshow)\b"""),
+        rule(SmsCategories.PERSON_TO_PERSON, """\b(?:sent\s+to\s+(?:my\s+)?(?:friend|family|brother|sister|anna|mama)|given\s+to\s+(?:my\s+)?(?:friend|family|brother|sister|anna|mama)|personal\s+transfer)\b"""),
         rule("Household", """\b(?:rent|house\s+rent|maintenance)\b""")
     )
 
