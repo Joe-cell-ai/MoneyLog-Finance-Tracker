@@ -5,16 +5,11 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.work.Worker
 import androidx.work.WorkerParameters
-import org.json.JSONArray
-import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * Writes a dated, restorable MoneyLog JSON backup into a user-selected folder.
- * The folder may be local device storage or Google Drive, selected through SAF.
- */
+/** Maintains one restorable MoneyLog_Backup.json file in the selected SAF folder. */
 class GoogleDriveBackupWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
         CreditCardBills.read(applicationContext)
@@ -23,29 +18,54 @@ class GoogleDriveBackupWorker(context: Context, params: WorkerParameters) : Work
         val folderKey = if (destination == "drive") "drive_backup_tree_uri" else "device_backup_tree_uri"
         val treeString = prefs.getString(folderKey, null)
             ?: return fail(prefs, if (destination == "drive") "Connect a Google Drive folder before backing up." else "Choose a device backup folder before backing up.")
-
         return try {
             val treeUri = Uri.parse(treeString)
             val rootId = DocumentsContract.getTreeDocumentId(treeUri)
             val rootUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, rootId)
-            val timestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-            val fileName = "MoneyLog-backup-$timestamp.json"
-
-            val root = MoneyLogBackupPayload.create(applicationContext)
-
-            val fileUri = DocumentsContract.createDocument(
-                applicationContext.contentResolver, rootUri, "application/json", fileName
+            val payload = MoneyLogBackupPayload.create(applicationContext).toString(2)
+            val resolver = applicationContext.contentResolver
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootId)
+            var existingUri: Uri? = null
+            resolver.query(childrenUri, arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME
+            ), null, null, null)?.use { cursor ->
+                val idColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    if (cursor.getString(nameColumn) == BACKUP_NAME) {
+                        existingUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(idColumn))
+                        break
+                    }
+                }
+            }
+            val fileUri = existingUri ?: DocumentsContract.createDocument(
+                resolver, rootUri, "application/json", BACKUP_NAME
             ) ?: error("The selected folder could not create the backup file.")
-
-            applicationContext.contentResolver.openOutputStream(fileUri, "wt")?.bufferedWriter()?.use {
-                it.write(root.toString(2))
-            } ?: error("Could not write the backup to the selected folder.")
-
-            val retention = prefs.getInt("automatic_backup_retention", 30).coerceIn(1, 90)
-            pruneOldBackups(treeUri, rootId, retention)
-
+            resolver.openOutputStream(fileUri, "wt")?.bufferedWriter()?.use { it.write(payload) }
+                ?: error("Could not write the backup to the selected folder.")
+            val verified = resolver.openInputStream(fileUri)?.bufferedReader()?.use { it.readText() }
+                ?: error("Could not verify the saved backup.")
+            org.json.JSONObject(verified).also {
+                check(it.optString("format") == "open-finance-backup") { "Backup verification failed." }
+            }
+            // Remove legacy dated MoneyLog backups so this destination contains one backup only.
+            resolver.query(childrenUri, arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME
+            ), null, null, null)?.use { cursor ->
+                val idColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(nameColumn) ?: continue
+                    if (name.startsWith("MoneyLog-backup-") && name.endsWith(".json")) {
+                        val legacy = DocumentsContract.buildDocumentUriUsingTree(treeUri, cursor.getString(idColumn))
+                        runCatching { DocumentsContract.deleteDocument(resolver, legacy) }
+                    }
+                }
+            }
             val destinationLabel = if (destination == "drive") "Google Drive" else "device folder"
-            val status = "Last successful $destinationLabel backup: " +
+            val status = "Single backup updated in $destinationLabel: " +
                 SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
             prefs.edit().putString("drive_backup_status", status).apply()
             Result.success()
@@ -54,36 +74,10 @@ class GoogleDriveBackupWorker(context: Context, params: WorkerParameters) : Work
         }
     }
 
-    private fun pruneOldBackups(treeUri: Uri, rootId: String, retention: Int) {
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootId)
-        val projection = arrayOf(
-            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
-            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-            DocumentsContract.Document.COLUMN_LAST_MODIFIED
-        )
-        data class BackupFile(val uri: Uri, val modified: Long)
-        val backups = mutableListOf<BackupFile>()
-        applicationContext.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-            val idColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameColumn = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            val modifiedColumn = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
-            while (cursor.moveToNext()) {
-                val name = cursor.getString(nameColumn) ?: continue
-                if (!name.startsWith("MoneyLog-backup-") || !name.endsWith(".json")) continue
-                val documentId = cursor.getString(idColumn) ?: continue
-                val modified = if (modifiedColumn >= 0) cursor.getLong(modifiedColumn) else 0L
-                backups += BackupFile(DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId), modified)
-            }
-        }
-        backups.sortedBy { it.modified }
-            .take((backups.size - retention).coerceAtLeast(0))
-            .forEach { oldFile ->
-                runCatching { DocumentsContract.deleteDocument(applicationContext.contentResolver, oldFile.uri) }
-            }
-    }
-
     private fun fail(prefs: android.content.SharedPreferences, message: String): Result {
         prefs.edit().putString("drive_backup_status", message).apply()
         return Result.retry()
     }
+
+    companion object { const val BACKUP_NAME = "MoneyLog_Backup.json" }
 }
