@@ -25,7 +25,8 @@ object OneDriveGraph {
             json.toByteArray(Charsets.UTF_8)
         )
         check(response.status in 200..201) { graphError(response, "OneDrive upload failed") }
-        pruneOldBackups(token, folderId, 30)
+        // Remove old timestamped backup files after the stable file upload succeeds.
+        removeLegacyBackups(token, folderId)
     }
 
     fun listBackups(context: Context): List<OneDriveBackupItem> {
@@ -41,7 +42,7 @@ object OneDriveGraph {
         return (0 until items.length()).mapNotNull { index ->
             val item = items.optJSONObject(index) ?: return@mapNotNull null
             val name = item.optString("name")
-            if (!name.startsWith("MoneyLog-backup-") || !name.endsWith(".json")) return@mapNotNull null
+            if (name != "MoneyLog_Backup.json") return@mapNotNull null
             OneDriveBackupItem(item.optString("id"), name, item.optString("lastModifiedDateTime"))
         }.sortedByDescending { it.modified }
     }
@@ -90,24 +91,25 @@ object OneDriveGraph {
         error(graphError(created, "Could not create the OneDrive backup folder"))
     }
 
-    private fun pruneOldBackups(token: String, folderId: String, retention: Int) {
+    private fun removeLegacyBackups(token: String, folderId: String) {
         val response = request(
             "GET",
-            "$BASE/me/drive/items/$folderId/children?\$select=id,name,lastModifiedDateTime&\$top=200",
+            "$BASE/me/drive/items/$folderId/children?\$select=id,name&\$top=200",
             token
         )
-        check(response.status in 200..299) { graphError(response, "Could not check OneDrive backup retention") }
+        check(response.status in 200..299) { graphError(response, "Could not verify OneDrive backup folder") }
         val items = JSONObject(response.body).optJSONArray("value") ?: JSONArray()
-        val backups = (0 until items.length()).mapNotNull { index ->
-            val item = items.optJSONObject(index) ?: return@mapNotNull null
+        (0 until items.length()).forEach { index ->
+            val item = items.optJSONObject(index) ?: return@forEach
             val name = item.optString("name")
-            if (!name.startsWith("MoneyLog-backup-") || !name.endsWith(".json")) return@mapNotNull null
-            item.optString("id").takeIf { it.isNotBlank() }?.let { it to item.optString("lastModifiedDateTime") }
-        }.sortedByDescending { it.second }
-        backups.drop(retention).forEach { (id, _) ->
-            val deleted = request("DELETE", "$BASE/me/drive/items/$id", token)
-            check(deleted.status == 204 || deleted.status in 200..299) {
-                graphError(deleted, "Could not remove an expired backup")
+            if (name.startsWith("MoneyLog-backup-") && name.endsWith(".json")) {
+                val id = item.optString("id")
+                if (id.isNotBlank()) {
+                    val deleted = request("DELETE", "$BASE/me/drive/items/$id", token)
+                    check(deleted.status == 204 || deleted.status in 200..299) {
+                        graphError(deleted, "Could not remove an old backup file")
+                    }
+                }
             }
         }
     }
