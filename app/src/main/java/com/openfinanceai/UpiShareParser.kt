@@ -4,6 +4,8 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.security.MessageDigest
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * Parses user-shared payment receipts. Payment apps do not expose a common private-note API;
@@ -24,7 +26,9 @@ internal object UpiShareParser {
     private val upiIdPattern = Regex("""(?i)\b[a-z0-9][a-z0-9._-]{1,}@[a-z][a-z0-9.-]{1,}\b""")
     private val phonePattern = Regex("""(?<!\d)(?:\+91[- ]?)?[6-9]\d{9}(?!\d)""")
     private val namedPayeePattern = Regex("""(?im)^\s*(?:name|paid\s+to|sent\s+to|recipient|payee)\s*[:：-]?\s*([^\n]+?)\s*$""")
+    private val referencePattern = Regex("""(?i)\b(?:txn(?:\s*id)?|transaction\s*id|upi\s*ref(?:erence)?(?:\s*(?:no|number))?|rrn|utr)\s*[:：#-]?\s*([A-Z0-9]{8,})\b""")
     private val isoDatePattern = Regex("""(?i)\b(?:date|on)\s*[:：-]?\s*(20\d{2}-\d{2}-\d{2})\b""")
+    private val receiptDatePattern = Regex("""(?i)\b(\d{1,2}\s+[A-Za-z]{3,9}\s+20\d{2})(?:,\s*\d{1,2}:\d{2}\s*[AP]M)?\b""")
 
     private data class NoteRule(val category: String, val pattern: Regex)
 
@@ -93,7 +97,7 @@ internal object UpiShareParser {
             .take(100)
 
         val category = if (note.isNotBlank()) {
-            noteRules.firstOrNull { it.pattern.containsMatchIn(note) }?.category ?: SmsCategories.OTHER
+            TransactionNoteCategorizer.categorize(note) ?: SmsCategories.OTHER
         } else {
             SmsCategorizer.categorize(
                 SmsCategoryInput(
@@ -106,8 +110,13 @@ internal object UpiShareParser {
 
         val date = isoDatePattern.find(text)?.groupValues?.getOrNull(1)?.let {
             runCatching { LocalDate.parse(it).toString() }.getOrNull()
+        } ?: receiptDatePattern.find(text)?.groupValues?.getOrNull(1)?.let { value ->
+            listOf("d MMM yyyy", "d MMMM yyyy").firstNotNullOfOrNull { pattern ->
+                runCatching { LocalDate.parse(value, DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH)).toString() }.getOrNull()
+            }
         } ?: "Today"
         val title = payee.takeIf { it.isNotBlank() }?.let { "UPI payment · $it" } ?: "UPI payment"
+        val reference = referencePattern.find(text)?.groupValues?.getOrNull(1).orEmpty()
         val digest = MessageDigest.getInstance("SHA-256")
             .digest(text.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
@@ -119,7 +128,7 @@ internal object UpiShareParser {
             amount = amount,
             income = false,
             source = "Payment app share",
-            notificationKey = "upi-share:$digest",
+            notificationKey = "upi-share:$digest" + reference.takeIf { it.isNotBlank() }?.let { ":ref:$it" }.orEmpty(),
             captureStatus = "shared",
             paymentMethod = "UPI",
             notes = note.ifBlank { "Shared payment receipt; add a purpose note if needed." },

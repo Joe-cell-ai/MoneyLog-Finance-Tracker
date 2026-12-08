@@ -14,6 +14,20 @@ class BankSmsParserTest {
         SmsCategorizer.categorize(SmsCategoryInput(payee = merchant, body = body, income = income)).category
 
     @Test
+    fun parsesSalaryCreditWithBankDateAndLabelsItAsSalaryIncome() {
+        val parsed = BankSmsParser.parse(
+            "ICICI Bank salary credit on 30-Nov-26, amount Rs. 61,707.00, available balance Rs. 61,727.04.",
+            LocalDate.parse("2026-12-01")
+        )
+
+        assertEquals(61707L, parsed?.amount)
+        assertTrue(parsed!!.income)
+        assertEquals("2026-11-30", parsed.date)
+        assertEquals("Salary", parsed.merchant)
+        assertEquals("Salary", categoryOf(parsed.merchant, "salary credit", parsed.income))
+    }
+
+    @Test
     fun parsesDebitMerchantAfterSemicolonEvenWhenPayeeIsSaidToBeCredited() {
         val parsed = BankSmsParser.parse(
             "ICICI Bank Acct XX450 debited for Rs 1000.00 on 04-Nov-26; AKASH S credited. UPI:667400510260. Call 18002662 for dispute.",

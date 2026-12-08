@@ -70,8 +70,11 @@ internal object SmsTransactionImporter {
 
         val title = parsed.merchant?.let { (if (parsed.income) "From " else "To ") + it }
             ?: if (sender.isBlank()) "Bank SMS transaction" else "Bank SMS · $sender"
+        val reference = Regex("""(?i)\b(?:txn(?:\s*id)?|transaction\s*id|upi\s*ref(?:erence)?(?:\s*(?:no|number))?|rrn|utr)\s*[:：#-]?\s*([A-Z0-9]{8,})\b""")
+            .find(body)?.groupValues?.getOrNull(1).orEmpty()
         val notes = buildString {
             append("Imported automatically from a bank SMS.")
+            if (reference.isNotBlank()) append(" UPI reference: ").append(reference).append(".")
             if (parsed.exactAmount.contains('.')) {
                 append(" Exact SMS amount: ₹").append(parsed.exactAmount)
                 append(". Stored amount is rounded to the nearest rupee.")

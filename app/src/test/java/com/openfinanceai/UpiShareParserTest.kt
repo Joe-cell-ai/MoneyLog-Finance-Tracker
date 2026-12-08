@@ -86,6 +86,8 @@ class UpiShareParserTest {
         assertEquals("remaining 10k anna sent chesthunadu mama", transaction.notes)
         assertEquals("Venkatarami Reddy Konda", transaction.payeeName)
         assertEquals("UPI payment · Venkatarami Reddy Konda", transaction.title)
+        assertEquals(SmsCategories.PERSON_TO_PERSON, transaction.category)
+        assertEquals("2026-12-07", transaction.date)
     }
 
     @Test

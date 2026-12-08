@@ -7,7 +7,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Uploads the shared MoneyLog backup payload to the user's OneDrive using Microsoft Graph. */
+/** Overwrites the same MoneyLog_Backup.json file on every OneDrive backup. */
 class OneDriveBackupWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
         val prefs = applicationContext.getSharedPreferences("open_finance_data", Context.MODE_PRIVATE)
@@ -15,17 +15,14 @@ class OneDriveBackupWorker(context: Context, params: WorkerParameters) : Worker(
             check(BuildConfig.MICROSOFT_CLIENT_ID.isNotBlank()) {
                 "OneDrive is not configured in this build. Add the Microsoft application Client ID."
             }
-            val timestamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-            val fileName = "MoneyLog-backup-" + timestamp + ".json"
             val root = MoneyLogBackupPayload.create(applicationContext)
-            OneDriveGraph.uploadBackup(applicationContext, fileName, root.toString(2))
-            val status = "Last successful OneDrive backup: " +
+            OneDriveGraph.uploadBackup(applicationContext, "MoneyLog_Backup.json", root.toString(2))
+            val status = "Single OneDrive backup updated: " +
                 SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date())
             prefs.edit().putString("drive_backup_status", status).apply()
             Result.success()
         } catch (error: Exception) {
-            val message = "OneDrive backup failed: " + (error.message ?: "unknown error")
-            prefs.edit().putString("drive_backup_status", message).apply()
+            prefs.edit().putString("drive_backup_status", "OneDrive backup failed: " + (error.message ?: "unknown error")).apply()
             Result.retry()
         }
     }

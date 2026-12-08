@@ -945,6 +945,38 @@ private fun FinanceApp() {
     var importMessage by remember { mutableStateOf("") }
     var recategorizeProposals by remember { mutableStateOf<List<RecategorizeProposal>?>(null) }
     var importedPreview by remember { mutableStateOf<List<Transaction>>(emptyList()) }
+    fun processSharedReceipt(candidate: Transaction) {
+        val matches = ReceiptTransactionMatcher.findSmsMatch(candidate, transactions)
+        when (matches.size) {
+            1 -> {
+                val index = matches.single()
+                val updated = transactions.toMutableList()
+                updated[index] = ReceiptTransactionMatcher.enrich(updated[index], candidate)
+                transactions = updated
+                saveTransactions(context, transactions)
+                importedPreview = emptyList()
+                importMessage = "Receipt details updated the existing SMS transaction. No duplicate was created."
+                tab = "Transactions"
+            }
+            0 -> {
+                if (transactions.any { it.notificationKey == candidate.notificationKey }) {
+                    importedPreview = emptyList()
+                    importMessage = "This receipt was already imported. No duplicate was created."
+                } else {
+                    transactions = listOf(candidate) + transactions
+                    saveTransactions(context, transactions)
+                    importedPreview = emptyList()
+                    importMessage = "Receipt saved automatically. MoneyLog will keep this receipt as the transaction record."
+                }
+                tab = "Transactions"
+            }
+            else -> {
+                importedPreview = listOf(candidate)
+                importMessage = "More than one SMS transaction could match this receipt. Please check the match before updating anything."
+                tab = "Import transactions"
+            }
+        }
+    }
     val receiptImportScope = rememberCoroutineScope()
     LaunchedEffect(hostActivity?.pendingSharedPaymentText) {
         val sharedText = hostActivity?.consumePendingSharedPaymentText() ?: return@LaunchedEffect
@@ -952,14 +984,9 @@ private fun FinanceApp() {
         if (candidate == null) {
             importedPreview = emptyList()
             importMessage = "MoneyLog received the shared payment, but could not find a valid amount. No transaction was saved."
-        } else if (transactions.any { it.notificationKey == candidate.notificationKey }) {
-            importedPreview = emptyList()
-            importMessage = "This shared payment receipt was already imported. No duplicate was added."
         } else {
-            importedPreview = listOf(candidate)
-            importMessage = "Payment details received. Review the amount, note and suggested category before importing."
+            processSharedReceipt(candidate)
         }
-        tab = "Import transactions"
     }
     LaunchedEffect(hostActivity?.pendingSharedPaymentUri) {
         val sharedUri = hostActivity?.consumePendingSharedPaymentUri() ?: return@LaunchedEffect
@@ -969,14 +996,9 @@ private fun FinanceApp() {
             importedPreview = emptyList()
             importMessage = extractedText.exceptionOrNull()?.message
                 ?: "MoneyLog could not find a payment amount in this receipt. No transaction was saved."
-        } else if (transactions.any { it.notificationKey == candidate.notificationKey }) {
-            importedPreview = emptyList()
-            importMessage = "This shared payment receipt was already imported. No duplicate was added."
         } else {
-            importedPreview = listOf(candidate)
-            importMessage = "Receipt text extracted. Review the amount, payee, note and suggested category before importing."
+            processSharedReceipt(candidate)
         }
-        tab = "Import transactions"
     }
     val csvPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -1003,14 +1025,9 @@ private fun FinanceApp() {
                 importedPreview = emptyList()
                 importMessage = extractedText.exceptionOrNull()?.message
                     ?: "No payment amount could be detected in this receipt. No transaction was saved."
-            } else if (transactions.any { it.notificationKey == candidate.notificationKey }) {
-                importedPreview = emptyList()
-                importMessage = "This receipt was already imported. No duplicate was added."
             } else {
-                importedPreview = listOf(candidate)
-                importMessage = "Receipt extracted. Review the amount, payee, note and category before importing."
+                processSharedReceipt(candidate)
             }
-            tab = "Import transactions"
         }
     }
     fun scanBankSms() {
@@ -1121,78 +1138,21 @@ private fun FinanceApp() {
     }
     val backupExportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri != null) runCatching {
-            CreditCardBills.read(context)
-            val root = JSONObject().put("format", "open-finance-backup").put("version", 1)
-            val transactionArray = JSONArray()
-            transactions.forEach { t -> transactionArray.put(JSONObject()
-                .put("title", t.title).put("category", t.category).put("date", t.date)
-                .put("amount", t.amount).put("income", t.income).put("source", t.source)
-                .put("notificationKey", t.notificationKey).put("captureStatus", t.captureStatus)
-                .put("paymentMethod", t.paymentMethod).put("notes", t.notes).put("tag", t.tag)
-                .put("loanLender", t.loanLender).put("emiInstallmentDate", t.emiInstallmentDate).put("transactionKind", t.transactionKind)
-                .put("loanPrincipalReduction", t.loanPrincipalReduction).put("loanInterestPortion", t.loanInterestPortion)
-                .put("loanPaymentCounted", t.loanPaymentCounted).put("loanAllocationRecorded", t.loanAllocationRecorded)
-                .put("loanReceiptPrincipalAdded", t.loanReceiptPrincipalAdded)
-                .put("categoryOrigin", t.categoryOrigin).put("loanId", t.loanId)
-                .put("payeeName", t.payeeName).put("payeeContact", t.payeeContact).put("payeeUpiId", t.payeeUpiId)) }
-            val loanArray = JSONArray()
-            loans.forEach { l -> loanArray.put(JSONObject().put("id", l.id).put("lender", l.lender).put("balance", l.balance)
-                .put("emi", l.emi).put("due", l.due).put("annualRate", l.annualRate).put("originalPrincipal", l.originalPrincipal).put("paymentsMade", l.paymentsMade).put("totalPayments", l.totalPayments)
-                .put("borrowerName", l.borrowerName).put("agreementNumber", l.agreementNumber).put("loanNumber", l.loanNumber).put("startDate", l.startDate)) }
-            val prefs = context.getSharedPreferences("open_finance_data", android.content.Context.MODE_PRIVATE)
-            val savedCategories = runCatching { JSONArray(prefs.getString("custom_categories", "[]") ?: "[]") }.getOrDefault(JSONArray())
-            val savedTags = runCatching { JSONArray(prefs.getString("custom_tags", "[]") ?: "[]") }.getOrDefault(JSONArray())
-            val bankSchedules = JSONObject()
-            prefs.all.keys.filter { it.startsWith("bank_schedule_") }.forEach { key ->
-                runCatching { bankSchedules.put(key, JSONArray(prefs.getString(key, "[]") ?: "[]")) }
-            }
-            val loanMetadata = JSONObject()
-            prefs.all.keys.filter { it.startsWith("loan_document_metadata_") }.forEach { key ->
-                loanMetadata.put(key, prefs.getString(key, "{}") ?: "{}")
-            }
-            val emiPreferences = JSONObject()
-            prefs.all.keys.filter { key -> key.startsWith("emi_status_") || key.startsWith("emi_amount_") || key.startsWith("emi_rescheduled_") }.forEach { key ->
-                when (val value = prefs.all[key]) {
-                    is Number -> emiPreferences.put(key, value.toLong())
-                    is String -> emiPreferences.put(key, value)
-                }
-            }
-            root.put("transactions", transactionArray)
-                .put("loans", loanArray)
-                .put("moneyNotes", runCatching { JSONArray(prefs.getString("money_notes", "[]") ?: "[]") }.getOrDefault(JSONArray()))
-                .put("bankSchedules", bankSchedules)
-                .put("loanDocumentMetadata", loanMetadata)
-                .put("emiPreferences", emiPreferences)
-                .put("categories", savedCategories)
-                .put("tags", savedTags)
-                .put("creditCards", runCatching { JSONArray(prefs.getString("cc_cards_v2", "[]") ?: "[]") }.getOrDefault(JSONArray()))
-                .put("creditCardBills", runCatching { JSONArray(prefs.getString("cc_bills_v2", "[]") ?: "[]") }.getOrDefault(JSONArray()))
-                .put("creditCardPayments", runCatching { JSONArray(prefs.getString("cc_payments_v2", "[]") ?: "[]") }.getOrDefault(JSONArray()))
-                .put("creditCardAmountUnit", "PAISE")
-                .put("creditCardReminders", JSONObject()
-                    .put("7Days", prefs.getBoolean("cc_reminder_7", true))
-                    .put("3Days", prefs.getBoolean("cc_reminder_3", true))
-                    .put("1Day", prefs.getBoolean("cc_reminder_1", true)))
-                .put("appearanceTheme", prefs.getString("appearance_theme", "Light"))
-                .put("appearanceCurrency", prefs.getString("appearance_currency", "INR (₹)"))
-                .put("appearanceAccent", prefs.getString("appearance_accent", "Green"))
-                .put("appearanceLayout", prefs.getString("appearance_layout", "Comfortable"))
-                .put("appearanceFontSize", prefs.getString("appearance_font_size", "Medium"))
-                .put("appearanceCustomAccent", prefs.getString("appearance_custom_accent", "#9333EA"))
-                .put("settingsBudgetAlerts", prefs.getBoolean("settings_budget_alerts", true))
-                .put("settingsEmiReminders", prefs.getBoolean("settings_emi_reminders", true))
-                .put("settingsMonthlySummary", prefs.getBoolean("settings_monthly_summary", false))
-                .put("userReportedCreditScore", prefs.getInt("user_reported_credit_score", 0))
-                .put("monthlyCategoryBudgets", JSONObject(prefs.getString("monthly_category_budgets", "{}") ?: "{}"))
-                .put("monthlyCategoryBudgetsByMonth", JSONObject(prefs.getString("monthly_category_budgets_by_month", "{}") ?: "{}"))
-            context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use { it.write(root.toString(2)) }
+            val payload = MoneyLogBackupPayload.create(context).toString(2)
+            context.contentResolver.openOutputStream(uri, "wt")?.bufferedWriter()?.use { it.write(payload) }
                 ?: error("Could not write the backup file.")
+            val verified = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                ?: error("Could not verify the backup file.")
+            check(JSONObject(verified).optString("format") == "open-finance-backup") { "Backup verification failed." }
+            importMessage = "MoneyLog_Backup.json saved and verified. Use the same filename when updating your backup."
         }.onFailure { importMessage = it.message ?: "Backup export failed." }
     }
     fun restoreBackupJson(raw: String): Boolean {
         val result = runCatching {
         val root = JSONObject(raw)
         require(root.optString("format") == "open-finance-backup") { "This file is not an Open Finance backup." }
+        require(root.optInt("version", 0) in 1..2) { "This backup version is not supported." }
+        require(root.has("transactions") && root.optJSONArray("transactions") != null) { "The backup is missing its transactions section." }
         val restoredTransactions = root.getJSONArray("transactions").let { a ->
             (0 until a.length()).map { i -> a.getJSONObject(i).let { j ->
                 Transaction(j.getString("title"), j.optString("category", "Other"), j.optString("date", "Today"),
@@ -1242,6 +1202,13 @@ private fun FinanceApp() {
         }
         root.optJSONObject("monthlyCategoryBudgets")?.let { editor.putString("monthly_category_budgets", it.toString()) }
         root.optJSONObject("monthlyCategoryBudgetsByMonth")?.let { editor.putString("monthly_category_budgets_by_month", it.toString()) }
+        root.optJSONObject("learnedTransactionCategories")?.let { editor.putString("learned_transaction_categories", it.toString()) }
+        root.optJSONArray("smsOwnAccountKeys")?.let { values ->
+            editor.putStringSet("sms_own_account_keys", (0 until values.length()).mapNotNull { values.optString(it).takeIf(String::isNotBlank) }.toSet())
+        }
+        root.optJSONArray("deletedSmsTransactionKeys")?.let { values ->
+            editor.putStringSet("sms_deleted_transaction_keys", (0 until values.length()).mapNotNull { values.optString(it).takeIf(String::isNotBlank) }.toSet())
+        }
         prefs.all.keys.filter { key -> key.startsWith("bank_schedule_") || key.startsWith("loan_document_metadata_") || key.startsWith("emi_status_") || key.startsWith("emi_amount_") || key.startsWith("emi_rescheduled_") }.forEach { editor.remove(it) }
         root.optJSONObject("bankSchedules")?.let { schedules ->
             val keys = schedules.keys()
@@ -1268,7 +1235,7 @@ private fun FinanceApp() {
                 }
             }
         }
-        editor.apply()
+        check(editor.commit()) { "Could not persist restored backup data." }
         // The restored SharedPreferences schedule is the compatibility source of truth.
         // Remove old Room rows so a pre-restore schedule cannot override restored loan data.
         financeScope.launch {
@@ -1393,6 +1360,38 @@ private fun FinanceApp() {
             floatingActionButton = {}
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).padding(top = 20.dp).offset { androidx.compose.ui.unit.IntOffset(0, -50) }) {
+                fun enqueueSingleBackup() {
+                    val destination = drivePrefs.getString("automatic_backup_destination", "device") ?: "device"
+                    val folderKey = if (destination == "drive") "drive_backup_tree_uri" else "device_backup_tree_uri"
+                    val connected = when (destination) {
+                        "drive" -> !drivePrefs.getString(folderKey, null).isNullOrBlank()
+                        "onedrive" -> oneDriveConnected && BuildConfig.MICROSOFT_CLIENT_ID.isNotBlank()
+                        else -> !drivePrefs.getString(folderKey, null).isNullOrBlank()
+                    }
+                    if (!connected) {
+                        driveStatus = when (destination) {
+                            "drive" -> "Connect a Google Drive folder first."
+                            "onedrive" -> "Connect OneDrive first."
+                            else -> "Choose a device backup folder first."
+                        }
+                        return
+                    }
+                    val workManager = androidx.work.WorkManager.getInstance(context)
+                    val workerClass = if (destination == "onedrive") OneDriveBackupWorker::class.java else GoogleDriveBackupWorker::class.java
+                    val request = androidx.work.OneTimeWorkRequest.Builder(workerClass).build()
+                    workManager.enqueueUniqueWork("moneylog_manual_backup", androidx.work.ExistingWorkPolicy.REPLACE, request)
+                    driveStatus = "Single backup queued. MoneyLog_Backup.json will be updated in the selected folder."
+                    financeScope.launch {
+                        val workInfo = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            workManager.getWorkInfoById(request.id).get()
+                        }
+                        driveStatus = drivePrefs.getString(
+                            "drive_backup_status",
+                            "Backup finished with status: " + (workInfo?.state?.name ?: "unknown")
+                        ) ?: "Backup finished with status: " + (workInfo?.state?.name ?: "unknown")
+                    }
+                }
+
                 when (tab) {
                     "Home" -> HomeScreen(selectedMonthIncome, selectedMonthExpenses, transactions, selectedMonthTransactions, selectedOverviewMonth, { selectedOverviewMonth = it }, { navigateTo("Activity") }, { isIncome -> showAddAsIncome = isIncome; showAdd = true }, { navigateTo(it) }, { transactionForActions = it })
                     "Activity" -> ActivityScreen(transactions, { transactionForActions = it })
@@ -1411,7 +1410,7 @@ private fun FinanceApp() {
                     "Categories" -> CategoriesScreen(transactions = transactions, onCategoriesChanged = { categoryRefreshToken++ })
                     "Tag Management" -> TagManagementScreen(transactions = transactions, onBack = { tab = "Settings" })
                     "Backup & Export" -> BackupSecurityScreen(
-                        onExportBackup = { backupExportLauncher.launch("open-finance-backup.json") },
+                        onExportBackup = { enqueueSingleBackup() },
                         onConnectDrive = { openGoogleDriveForConnection() },
                         onConnectOneDrive = { beginOneDriveConnection() },
                         onDisconnectOneDrive = {
@@ -1465,41 +1464,7 @@ private fun FinanceApp() {
                         },
                         onCancelOneDriveSignIn = { oneDriveDeviceCode = null },
                         onChooseDeviceFolder = { deviceFolderPicker.launch(null) },
-                        onBackupNow = {
-                            val destination = drivePrefs.getString("automatic_backup_destination", "device") ?: "device"
-                            val folderKey = if (destination == "drive") "drive_backup_tree_uri" else "device_backup_tree_uri"
-                            val connected = when (destination) {
-                                "drive" -> !drivePrefs.getString(folderKey, null).isNullOrBlank()
-                                "onedrive" -> oneDriveConnected && BuildConfig.MICROSOFT_CLIENT_ID.isNotBlank()
-                                else -> !drivePrefs.getString(folderKey, null).isNullOrBlank()
-                            }
-                            if (!connected) {
-                                driveStatus = when (destination) {
-                                    "drive" -> "Connect a Google Drive folder first."
-                                    "onedrive" -> "Connect OneDrive first."
-                                    else -> "Choose a device backup folder first."
-                                }
-                            } else {
-                                val workManager = androidx.work.WorkManager.getInstance(context)
-                                val workerClass = if (destination == "onedrive") OneDriveBackupWorker::class.java else GoogleDriveBackupWorker::class.java
-                                val request = androidx.work.OneTimeWorkRequest.Builder(workerClass).build()
-                                workManager.enqueueUniqueWork(
-                                    "moneylog_manual_backup",
-                                    androidx.work.ExistingWorkPolicy.REPLACE,
-                                    request
-                                )
-                                driveStatus = "Backup queued. Check status again shortly."
-                                financeScope.launch {
-                                    val workInfo = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        workManager.getWorkInfoById(request.id).get()
-                                    }
-                                    driveStatus = drivePrefs.getString(
-                                        "drive_backup_status",
-                                        "Backup finished with status: " + (workInfo?.state?.name ?: "unknown")
-                                    ) ?: "Backup finished with status: " + (workInfo?.state?.name ?: "unknown")
-                                }
-                            }
-                        },
+                        onBackupNow = { enqueueSingleBackup() },
                         driveStatus = driveStatus,
                         onRestoreBackup = { backupRestoreLauncher.launch(arrayOf("application/json", "text/*")) },
                         onExportCsv = { csvExportLauncher.launch("open-finance-transactions.csv") },
@@ -4990,9 +4955,9 @@ private fun BackupSecurityScreen(
                         }
                     }
                     Text(when (backupDestination) {
-                        "drive" -> "Google Drive backups use the folder you select. MoneyLog keeps the latest 30 backup files."
-                        "onedrive" -> "OneDrive backups are saved in a private MoneyLog Backups folder. MoneyLog keeps the latest 30 backup files."
-                        else -> "Choose a folder on this device. MoneyLog creates dated JSON backups there and keeps the latest 30 files."
+                        "drive" -> "Google Drive backups use the folder you select. MoneyLog updates one file: MoneyLog_Backup.json."
+                        "onedrive" -> "OneDrive backups are saved in a private MoneyLog Backups folder. MoneyLog updates one file: MoneyLog_Backup.json."
+                        else -> "Choose a folder on this device. MoneyLog updates one file: MoneyLog_Backup.json."
                     }, color = Muted, fontSize = 12.sp)
                     when (backupDestination) {
                         "device" -> OutlinedButton(onClick = onChooseDeviceFolder, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("Choose device backup folder") }
