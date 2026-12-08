@@ -678,6 +678,15 @@ class MainActivity : FragmentActivity() {
                 clip.getItemAt(index).uri?.let { return it }
             }
         }
+        if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            val multiple = if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+            multiple?.firstOrNull()?.let { return it }
+        }
         return if (Build.VERSION.SDK_INT >= 33) {
             intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
         } else {
