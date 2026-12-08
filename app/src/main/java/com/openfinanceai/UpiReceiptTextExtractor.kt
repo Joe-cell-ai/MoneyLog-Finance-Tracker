@@ -63,7 +63,7 @@ internal object UpiReceiptTextExtractor {
             if (text.trim().length >= 12) return text
 
             val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-            descriptor.use { pfd ->
+            return descriptor.use { pfd ->
                 PdfRenderer(pfd).use { renderer ->
                     val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                     try {
