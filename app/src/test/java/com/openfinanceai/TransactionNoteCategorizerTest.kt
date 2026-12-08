@@ -16,7 +16,11 @@ class TransactionNoteCategorizerTest {
         assertEquals(SmsCategories.FUEL, TransactionNoteCategorizer.categorize("petrol"))
     }
 
-    @Test fun unknownNoteDoesNotGuess() {
-        assertEquals(null, TransactionNoteCategorizer.categorize("remaining 10k anna sent chesthunadu mama"))
+    @Test fun personalTransferNoteIsCategorized() {
+        assertEquals(SmsCategories.PERSON_TO_PERSON, TransactionNoteCategorizer.categorize("remaining 10k anna sent chesthunadu mama"))
+    }
+
+    @Test fun unrelatedNoteDoesNotGuess() {
+        assertEquals(null, TransactionNoteCategorizer.categorize("please check this later"))
     }
 }
