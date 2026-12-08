@@ -36,6 +36,10 @@ object MoneyLogBackupPayload {
                 .put("settingsMonthlySummary", prefs.getBoolean("settings_monthly_summary", false))
                 .put("userReportedCreditScore", prefs.getInt("user_reported_credit_score", 0))
                 .put("monthlyCategoryBudgets", JSONObject(prefs.getString("monthly_category_budgets", "{}") ?: "{}"))
+                .put("monthlyCategoryBudgetsByMonth", JSONObject(prefs.getString("monthly_category_budgets_by_month", "{}") ?: "{}"))
+                .put("learnedTransactionCategories", JSONObject(prefs.getString("learned_transaction_categories", "{}") ?: "{}"))
+                .put("smsOwnAccountKeys", JSONArray(prefs.getStringSet("sms_own_account_keys", emptySet()).orEmpty().toList()))
+                .put("deletedSmsTransactionKeys", JSONArray(prefs.getStringSet("sms_deleted_transaction_keys", emptySet()).orEmpty().toList()))
 
             val loanMetadata = JSONObject()
             prefs.all.keys.filter { it.startsWith("loan_document_metadata_") }.forEach { key ->
