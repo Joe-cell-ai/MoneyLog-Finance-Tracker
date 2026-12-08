@@ -925,6 +925,38 @@ private fun FinanceApp() {
     var transactions by remember {
         mutableStateOf(loadTransactions(context) ?: emptyList())
     }
+    fun processSharedReceipt(candidate: Transaction) {
+        val matches = ReceiptTransactionMatcher.findSmsMatch(candidate, transactions)
+        when (matches.size) {
+            1 -> {
+                val index = matches.single()
+                val updated = transactions.toMutableList()
+                updated[index] = ReceiptTransactionMatcher.enrich(updated[index], candidate)
+                transactions = updated
+                saveTransactions(context, transactions)
+                importedPreview = emptyList()
+                importMessage = "Receipt details updated the existing SMS transaction. No duplicate was created."
+                tab = "Transactions"
+            }
+            0 -> {
+                if (transactions.any { it.notificationKey == candidate.notificationKey }) {
+                    importedPreview = emptyList()
+                    importMessage = "This receipt was already imported. No duplicate was created."
+                } else {
+                    transactions = listOf(candidate) + transactions
+                    saveTransactions(context, transactions)
+                    importedPreview = emptyList()
+                    importMessage = "Receipt saved automatically. MoneyLog will keep this receipt as the transaction record."
+                }
+                tab = "Transactions"
+            }
+            else -> {
+                importedPreview = listOf(candidate)
+                importMessage = "More than one SMS transaction could match this receipt. Please check the match before updating anything."
+                tab = "Import transactions"
+            }
+        }
+    }
     DisposableEffect(context) {
         val smsImportReceiver = object : BroadcastReceiver() {
             override fun onReceive(receiverContext: Context?, intent: Intent?) {
@@ -952,14 +984,9 @@ private fun FinanceApp() {
         if (candidate == null) {
             importedPreview = emptyList()
             importMessage = "MoneyLog received the shared payment, but could not find a valid amount. No transaction was saved."
-        } else if (transactions.any { it.notificationKey == candidate.notificationKey }) {
-            importedPreview = emptyList()
-            importMessage = "This shared payment receipt was already imported. No duplicate was added."
         } else {
-            importedPreview = listOf(candidate)
-            importMessage = "Payment details received. Review the amount, note and suggested category before importing."
+            processSharedReceipt(candidate)
         }
-        tab = "Import transactions"
     }
     LaunchedEffect(hostActivity?.pendingSharedPaymentUri) {
         val sharedUri = hostActivity?.consumePendingSharedPaymentUri() ?: return@LaunchedEffect
@@ -969,14 +996,9 @@ private fun FinanceApp() {
             importedPreview = emptyList()
             importMessage = extractedText.exceptionOrNull()?.message
                 ?: "MoneyLog could not find a payment amount in this receipt. No transaction was saved."
-        } else if (transactions.any { it.notificationKey == candidate.notificationKey }) {
-            importedPreview = emptyList()
-            importMessage = "This shared payment receipt was already imported. No duplicate was added."
         } else {
-            importedPreview = listOf(candidate)
-            importMessage = "Receipt text extracted. Review the amount, payee, note and suggested category before importing."
+            processSharedReceipt(candidate)
         }
-        tab = "Import transactions"
     }
     val csvPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -1003,14 +1025,9 @@ private fun FinanceApp() {
                 importedPreview = emptyList()
                 importMessage = extractedText.exceptionOrNull()?.message
                     ?: "No payment amount could be detected in this receipt. No transaction was saved."
-            } else if (transactions.any { it.notificationKey == candidate.notificationKey }) {
-                importedPreview = emptyList()
-                importMessage = "This receipt was already imported. No duplicate was added."
             } else {
-                importedPreview = listOf(candidate)
-                importMessage = "Receipt extracted. Review the amount, payee, note and category before importing."
+                processSharedReceipt(candidate)
             }
-            tab = "Import transactions"
         }
     }
     fun scanBankSms() {
