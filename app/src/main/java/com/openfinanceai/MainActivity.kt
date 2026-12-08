@@ -4957,9 +4957,9 @@ private fun BackupSecurityScreen(
                         }
                     }
                     Text(when (backupDestination) {
-                        "drive" -> "Google Drive backups use the folder you select. MoneyLog keeps the latest 30 backup files."
-                        "onedrive" -> "OneDrive backups are saved in a private MoneyLog Backups folder. MoneyLog keeps the latest 30 backup files."
-                        else -> "Choose a folder on this device. MoneyLog creates dated JSON backups there and keeps the latest 30 files."
+                        "drive" -> "Google Drive backups use the folder you select. MoneyLog updates one file: MoneyLog_Backup.json."
+                        "onedrive" -> "OneDrive backups are saved in a private MoneyLog Backups folder. MoneyLog updates one file: MoneyLog_Backup.json."
+                        else -> "Choose a folder on this device. MoneyLog updates one file: MoneyLog_Backup.json."
                     }, color = Muted, fontSize = 12.sp)
                     when (backupDestination) {
                         "device" -> OutlinedButton(onClick = onChooseDeviceFolder, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.FolderOpen, null); Spacer(Modifier.width(8.dp)); Text("Choose device backup folder") }
