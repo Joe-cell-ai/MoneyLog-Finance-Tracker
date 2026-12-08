@@ -1360,6 +1360,38 @@ private fun FinanceApp() {
             floatingActionButton = {}
         ) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).padding(top = 20.dp).offset { androidx.compose.ui.unit.IntOffset(0, -50) }) {
+                fun enqueueSingleBackup() {
+                    val destination = drivePrefs.getString("automatic_backup_destination", "device") ?: "device"
+                    val folderKey = if (destination == "drive") "drive_backup_tree_uri" else "device_backup_tree_uri"
+                    val connected = when (destination) {
+                        "drive" -> !drivePrefs.getString(folderKey, null).isNullOrBlank()
+                        "onedrive" -> oneDriveConnected && BuildConfig.MICROSOFT_CLIENT_ID.isNotBlank()
+                        else -> !drivePrefs.getString(folderKey, null).isNullOrBlank()
+                    }
+                    if (!connected) {
+                        driveStatus = when (destination) {
+                            "drive" -> "Connect a Google Drive folder first."
+                            "onedrive" -> "Connect OneDrive first."
+                            else -> "Choose a device backup folder first."
+                        }
+                        return
+                    }
+                    val workManager = androidx.work.WorkManager.getInstance(context)
+                    val workerClass = if (destination == "onedrive") OneDriveBackupWorker::class.java else GoogleDriveBackupWorker::class.java
+                    val request = androidx.work.OneTimeWorkRequest.Builder(workerClass).build()
+                    workManager.enqueueUniqueWork("moneylog_manual_backup", androidx.work.ExistingWorkPolicy.REPLACE, request)
+                    driveStatus = "Single backup queued. MoneyLog_Backup.json will be updated in the selected folder."
+                    financeScope.launch {
+                        val workInfo = withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            workManager.getWorkInfoById(request.id).get()
+                        }
+                        driveStatus = drivePrefs.getString(
+                            "drive_backup_status",
+                            "Backup finished with status: " + (workInfo?.state?.name ?: "unknown")
+                        ) ?: "Backup finished with status: " + (workInfo?.state?.name ?: "unknown")
+                    }
+                }
+
                 when (tab) {
                     "Home" -> HomeScreen(selectedMonthIncome, selectedMonthExpenses, transactions, selectedMonthTransactions, selectedOverviewMonth, { selectedOverviewMonth = it }, { navigateTo("Activity") }, { isIncome -> showAddAsIncome = isIncome; showAdd = true }, { navigateTo(it) }, { transactionForActions = it })
                     "Activity" -> ActivityScreen(transactions, { transactionForActions = it })
@@ -1378,7 +1410,7 @@ private fun FinanceApp() {
                     "Categories" -> CategoriesScreen(transactions = transactions, onCategoriesChanged = { categoryRefreshToken++ })
                     "Tag Management" -> TagManagementScreen(transactions = transactions, onBack = { tab = "Settings" })
                     "Backup & Export" -> BackupSecurityScreen(
-                        onExportBackup = { backupExportLauncher.launch("MoneyLog_Backup.json") },
+                        onExportBackup = { enqueueSingleBackup() },
                         onConnectDrive = { openGoogleDriveForConnection() },
                         onConnectOneDrive = { beginOneDriveConnection() },
                         onDisconnectOneDrive = {
@@ -1432,41 +1464,7 @@ private fun FinanceApp() {
                         },
                         onCancelOneDriveSignIn = { oneDriveDeviceCode = null },
                         onChooseDeviceFolder = { deviceFolderPicker.launch(null) },
-                        onBackupNow = {
-                            val destination = drivePrefs.getString("automatic_backup_destination", "device") ?: "device"
-                            val folderKey = if (destination == "drive") "drive_backup_tree_uri" else "device_backup_tree_uri"
-                            val connected = when (destination) {
-                                "drive" -> !drivePrefs.getString(folderKey, null).isNullOrBlank()
-                                "onedrive" -> oneDriveConnected && BuildConfig.MICROSOFT_CLIENT_ID.isNotBlank()
-                                else -> !drivePrefs.getString(folderKey, null).isNullOrBlank()
-                            }
-                            if (!connected) {
-                                driveStatus = when (destination) {
-                                    "drive" -> "Connect a Google Drive folder first."
-                                    "onedrive" -> "Connect OneDrive first."
-                                    else -> "Choose a device backup folder first."
-                                }
-                            } else {
-                                val workManager = androidx.work.WorkManager.getInstance(context)
-                                val workerClass = if (destination == "onedrive") OneDriveBackupWorker::class.java else GoogleDriveBackupWorker::class.java
-                                val request = androidx.work.OneTimeWorkRequest.Builder(workerClass).build()
-                                workManager.enqueueUniqueWork(
-                                    "moneylog_manual_backup",
-                                    androidx.work.ExistingWorkPolicy.REPLACE,
-                                    request
-                                )
-                                driveStatus = "Backup queued. Check status again shortly."
-                                financeScope.launch {
-                                    val workInfo = withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        workManager.getWorkInfoById(request.id).get()
-                                    }
-                                    driveStatus = drivePrefs.getString(
-                                        "drive_backup_status",
-                                        "Backup finished with status: " + (workInfo?.state?.name ?: "unknown")
-                                    ) ?: "Backup finished with status: " + (workInfo?.state?.name ?: "unknown")
-                                }
-                            }
-                        },
+                        onBackupNow = { enqueueSingleBackup() },
                         driveStatus = driveStatus,
                         onRestoreBackup = { backupRestoreLauncher.launch(arrayOf("application/json", "text/*")) },
                         onExportCsv = { csvExportLauncher.launch("open-finance-transactions.csv") },
