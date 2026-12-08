@@ -96,9 +96,7 @@ internal object UpiShareParser {
             .take(100)
 
         val category = if (note.isNotBlank()) {
-            TransactionNoteCategorizer.categorize(note) ?: SmsCategorizer.categorize(
-                SmsCategoryInput(payee = payeeName, body = text, income = false)
-            ).category
+            TransactionNoteCategorizer.categorize(note) ?: SmsCategories.OTHER
         } else {
             SmsCategorizer.categorize(
                 SmsCategoryInput(
