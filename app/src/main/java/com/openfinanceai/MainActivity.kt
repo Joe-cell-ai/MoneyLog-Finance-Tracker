@@ -5,6 +5,7 @@ package com.openfinanceai
 import android.os.Bundle
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.content.BroadcastReceiver
 import android.content.IntentFilter
 import android.provider.Settings
@@ -650,6 +651,8 @@ private fun scheduleAutomaticBackup(context: Context, updateExisting: Boolean = 
 class MainActivity : FragmentActivity() {
     var pendingSharedPaymentText by mutableStateOf<String?>(null)
         private set
+    var pendingSharedPaymentUri by mutableStateOf<Uri?>(null)
+        private set
 
     fun consumePendingSharedPaymentText(): String? {
         val shared = pendingSharedPaymentText
@@ -657,9 +660,39 @@ class MainActivity : FragmentActivity() {
         return shared
     }
 
+    fun consumePendingSharedPaymentUri(): Uri? {
+        val shared = pendingSharedPaymentUri
+        pendingSharedPaymentUri = null
+        return shared
+    }
+
     private fun sharedPaymentText(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_SEND) return null
         return intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.takeIf { it.isNotBlank() }
+    }
+
+    private fun sharedPaymentUri(intent: Intent?): Uri? {
+        if (intent?.action != Intent.ACTION_SEND && intent?.action != Intent.ACTION_SEND_MULTIPLE) return null
+        intent.clipData?.let { clip ->
+            for (index in 0 until clip.itemCount) {
+                clip.getItemAt(index).uri?.let { return it }
+            }
+        }
+        if (intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            val multiple = if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            }
+            multiple?.firstOrNull()?.let { return it }
+        }
+        return if (Build.VERSION.SDK_INT >= 33) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+        }
     }
     fun authenticateDevice() {
         if (!AppLockRuntime.isLocked) return
@@ -716,6 +749,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         pendingSharedPaymentText = sharedPaymentText(intent)
+        pendingSharedPaymentUri = if (pendingSharedPaymentText == null) sharedPaymentUri(intent) else null
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 9001)
         }
@@ -735,6 +769,7 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         pendingSharedPaymentText = sharedPaymentText(intent)
+        pendingSharedPaymentUri = if (pendingSharedPaymentText == null) sharedPaymentUri(intent) else null
     }
 
     override fun onStop() {
@@ -916,6 +951,7 @@ private fun FinanceApp() {
     var importMessage by remember { mutableStateOf("") }
     var recategorizeProposals by remember { mutableStateOf<List<RecategorizeProposal>?>(null) }
     var importedPreview by remember { mutableStateOf<List<Transaction>>(emptyList()) }
+    val receiptImportScope = rememberCoroutineScope()
     LaunchedEffect(hostActivity?.pendingSharedPaymentText) {
         val sharedText = hostActivity?.consumePendingSharedPaymentText() ?: return@LaunchedEffect
         val candidate = UpiShareParser.parse(sharedText)
@@ -928,6 +964,23 @@ private fun FinanceApp() {
         } else {
             importedPreview = listOf(candidate)
             importMessage = "Payment details received. Review the amount, note and suggested category before importing."
+        }
+        tab = "Import transactions"
+    }
+    LaunchedEffect(hostActivity?.pendingSharedPaymentUri) {
+        val sharedUri = hostActivity?.consumePendingSharedPaymentUri() ?: return@LaunchedEffect
+        val extractedText = runCatching { UpiReceiptTextExtractor.extract(context, sharedUri) }
+        val candidate = extractedText.getOrNull()?.let { UpiShareParser.parse(it) }
+        if (candidate == null) {
+            importedPreview = emptyList()
+            importMessage = extractedText.exceptionOrNull()?.message
+                ?: "MoneyLog could not find a payment amount in this receipt. No transaction was saved."
+        } else if (transactions.any { it.notificationKey == candidate.notificationKey }) {
+            importedPreview = emptyList()
+            importMessage = "This shared payment receipt was already imported. No duplicate was added."
+        } else {
+            importedPreview = listOf(candidate)
+            importMessage = "Receipt text extracted. Review the amount, payee, note and suggested category before importing."
         }
         tab = "Import transactions"
     }
@@ -946,6 +999,24 @@ private fun FinanceApp() {
                 importedPreview = emptyList()
                 importMessage = it.message ?: "Could not import this CSV file."
             }
+        }
+    }
+    val receiptPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) receiptImportScope.launch {
+            val extractedText = runCatching { UpiReceiptTextExtractor.extract(context, uri) }
+            val candidate = extractedText.getOrNull()?.let { UpiShareParser.parse(it) }
+            if (candidate == null) {
+                importedPreview = emptyList()
+                importMessage = extractedText.exceptionOrNull()?.message
+                    ?: "No payment amount could be detected in this receipt. No transaction was saved."
+            } else if (transactions.any { it.notificationKey == candidate.notificationKey }) {
+                importedPreview = emptyList()
+                importMessage = "This receipt was already imported. No duplicate was added."
+            } else {
+                importedPreview = listOf(candidate)
+                importMessage = "Receipt extracted. Review the amount, payee, note and category before importing."
+            }
+            tab = "Import transactions"
         }
     }
     fun scanBankSms() {
@@ -1448,6 +1519,7 @@ private fun FinanceApp() {
                         message = importMessage,
                         preview = importedPreview,
                         onChooseFile = { csvPicker.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel")) },
+                        onChooseReceipt = { receiptPicker.launch(arrayOf("image/*", "application/pdf")) },
                         onReviewRecategorize = {
                             val proposals = SmsRecategorizer.propose(transactions, SmsTransactionImporter.ownAccountKeys(context))
                             if (proposals.isEmpty()) {
@@ -7955,6 +8027,7 @@ private fun ImportTransactionsScreen(
     message: String,
     preview: List<Transaction>,
     onChooseFile: () -> Unit,
+    onChooseReceipt: () -> Unit,
     onReviewRecategorize: () -> Unit,
     onScanSms: () -> Unit,
     onOpenAppSettings: () -> Unit,
@@ -7995,10 +8068,17 @@ private fun ImportTransactionsScreen(
         }
         item {
             InfoCard(
-                "Share a UPI payment receipt",
-                "In Google Pay, PhonePe, Paytm or another payment app, open the completed transaction and choose Share > MoneyLog. If the app shares receipt text containing the amount and note, MoneyLog will suggest a category. Review it before importing.",
+                "Import a UPI payment receipt",
+                "Share a completed receipt from any UPI app to MoneyLog, or choose an image or PDF below. MoneyLog reads the receipt on this device and suggests the amount, payee and category for your review.",
                 Icons.Default.Share
             )
+        }
+        item {
+            OutlinedButton(onClick = onChooseReceipt, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.ReceiptLong, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Choose receipt image or PDF")
+            }
         }
         item {
             InfoCard(
