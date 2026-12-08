@@ -17,7 +17,9 @@ internal object UpiShareParser {
     )
     private val payeePatterns = listOf(
         Regex("""(?im)^\s*(?:paid\s+to|sent\s+to|transferred\s+to|recipient|payee|merchant)\s*[:：-]?\s*(.+?)\s*$"""),
-        Regex("""(?im)^\s*to\s*[:：-]\s*(.+?)\s*$""")
+        Regex("""(?im)^\s*to\s*[:：-]\s*(.+?)\s*$"""),
+        Regex("""(?im)^[ \t]*.+?[ \t]+paid[ \t]*\r?\n[ \t]*([^\r\n]+)[ \t]*$"""),
+        Regex("""(?im)^\s*.+?\s+paid\s+(.+?)\s*$""")
     )
     private val upiIdPattern = Regex("""(?i)\b[a-z0-9][a-z0-9._-]{1,}@[a-z][a-z0-9.-]{1,}\b""")
     private val phonePattern = Regex("""(?<!\d)(?:\+91[- ]?)?[6-9]\d{9}(?!\d)""")
@@ -59,9 +61,25 @@ internal object UpiShareParser {
         val amount = runCatching { amountValue.setScale(0, RoundingMode.HALF_UP).longValueExact() }.getOrNull()
             ?: return null
 
-        val note = notePatterns.firstNotNullOfOrNull { pattern ->
+        val labelledNote = notePatterns.firstNotNullOfOrNull { pattern ->
             pattern.find(text)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
-        }.orEmpty().take(240)
+        }
+        // Some receipts (including CRED's UPI receipt) show the note as plain text beside
+        // a pencil icon, without a "Note:" label. Preserve the line before the transaction footer.
+        val unlabelledReceiptNote = run {
+            val afterAmount = text.substring(amountPattern.find(text)?.range?.last?.plus(1) ?: text.length)
+            afterAmount.lineSequence()
+                .map { it.trim().trimStart('✎', '✏', '•').trim() }
+                .firstOrNull { line ->
+                    line.isNotBlank() &&
+                        !Regex("""(?i)^(?:txn(?:\s*id)?|transaction\s*id|upi\s*ref(?:erence)?|date|time|paid\s+using|powered\s+by)\b""").containsMatchIn(line) &&
+                        !upiIdPattern.containsMatchIn(line) &&
+                        !phonePattern.containsMatchIn(line) &&
+                        !amountPattern.containsMatchIn(line) &&
+                        !Regex("""(?i)^(?:cred|google\s*pay|phonepe|paytm|bhim|upi)$""").matches(line)
+                }
+        }
+        val note = (labelledNote ?: unlabelledReceiptNote).orEmpty().take(240)
         val payee = payeePatterns.firstNotNullOfOrNull { pattern ->
             pattern.find(text)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
         }.orEmpty().take(100)

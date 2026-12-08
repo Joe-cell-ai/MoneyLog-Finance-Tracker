@@ -68,6 +68,27 @@ class UpiShareParserTest {
     }
 
     @Test
+    fun capturesUnlabelledNoteFromCredStyleReceipt() {
+        val transaction = UpiShareParser.parse(
+            """
+            Vijay Kumar paid
+            Venkatarami Reddy Konda
+            kvrr78-2@oksbi
+            ₹10,000
+            remaining 10k anna sent chesthunadu mama
+            Txn id : 670721619598
+            7 Dec 2026, 2:41 PM
+            Paid using CRED
+            """.trimIndent()
+        )
+        assertNotNull(transaction)
+        assertEquals(10000L, transaction!!.amount)
+        assertEquals("remaining 10k anna sent chesthunadu mama", transaction.notes)
+        assertEquals("Venkatarami Reddy Konda", transaction.payeeName)
+        assertEquals("UPI payment · Venkatarami Reddy Konda", transaction.title)
+    }
+
+    @Test
     fun rejectsTextWithoutPositiveCurrencyAmount() {
         assertNull(UpiShareParser.parse("Paid to Ravi Kumar\nNote: Birthday gift"))
         assertNull(UpiShareParser.parse("Paid ₹0\nNote: Test"))
