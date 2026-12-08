@@ -79,7 +79,7 @@ internal object UpiReceiptTextExtractor {
                                     try {
                                         page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                                         append(Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap, 0))).text)
-                                        append('\\n')
+                                        append('\n')
                                     } finally {
                                         bitmap.recycle()
                                     }
