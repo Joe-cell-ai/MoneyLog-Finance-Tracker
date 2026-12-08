@@ -18,6 +18,7 @@ internal object UpiShareParser {
     private val payeePatterns = listOf(
         Regex("""(?im)^\s*(?:paid\s+to|sent\s+to|transferred\s+to|recipient|payee|merchant)\s*[:：-]?\s*(.+?)\s*$"""),
         Regex("""(?im)^\s*to\s*[:：-]\s*(.+?)\s*$"""),
+        Regex("""(?im)^[ \t]*.+?[ \t]+paid[ \t]*\r?\n[ \t]*([^\r\n]+)[ \t]*$"""),
         Regex("""(?im)^\s*.+?\s+paid\s+(.+?)\s*$""")
     )
     private val upiIdPattern = Regex("""(?i)\b[a-z0-9][a-z0-9._-]{1,}@[a-z][a-z0-9.-]{1,}\b""")
