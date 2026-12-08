@@ -4,6 +4,8 @@ import java.math.BigDecimal
 import java.math.RoundingMode
 import java.security.MessageDigest
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * Parses user-shared payment receipts. Payment apps do not expose a common private-note API;
@@ -25,6 +27,7 @@ internal object UpiShareParser {
     private val phonePattern = Regex("""(?<!\d)(?:\+91[- ]?)?[6-9]\d{9}(?!\d)""")
     private val namedPayeePattern = Regex("""(?im)^\s*(?:name|paid\s+to|sent\s+to|recipient|payee)\s*[:：-]?\s*([^\n]+?)\s*$""")
     private val isoDatePattern = Regex("""(?i)\b(?:date|on)\s*[:：-]?\s*(20\d{2}-\d{2}-\d{2})\b""")
+    private val receiptDatePattern = Regex("""(?i)\b(\d{1,2}\s+[A-Za-z]{3,9}\s+20\d{2})(?:,\s*\d{1,2}:\d{2}\s*[AP]M)?\b""")
 
     private data class NoteRule(val category: String, val pattern: Regex)
 
@@ -106,6 +109,10 @@ internal object UpiShareParser {
 
         val date = isoDatePattern.find(text)?.groupValues?.getOrNull(1)?.let {
             runCatching { LocalDate.parse(it).toString() }.getOrNull()
+        } ?: receiptDatePattern.find(text)?.groupValues?.getOrNull(1)?.let { value ->
+            listOf("d MMM yyyy", "d MMMM yyyy").firstNotNullOfOrNull { pattern ->
+                runCatching { LocalDate.parse(value, DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH)).toString() }.getOrNull()
+            }
         } ?: "Today"
         val title = payee.takeIf { it.isNotBlank() }?.let { "UPI payment · $it" } ?: "UPI payment"
         val digest = MessageDigest.getInstance("SHA-256")
