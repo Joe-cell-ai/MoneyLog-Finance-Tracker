@@ -1193,6 +1193,8 @@ private fun FinanceApp() {
         val result = runCatching {
         val root = JSONObject(raw)
         require(root.optString("format") == "open-finance-backup") { "This file is not an Open Finance backup." }
+        require(root.optInt("version", 0) in 1..2) { "This backup version is not supported." }
+        require(root.has("transactions") && root.optJSONArray("transactions") != null) { "The backup is missing its transactions section." }
         val restoredTransactions = root.getJSONArray("transactions").let { a ->
             (0 until a.length()).map { i -> a.getJSONObject(i).let { j ->
                 Transaction(j.getString("title"), j.optString("category", "Other"), j.optString("date", "Today"),
@@ -1242,6 +1244,13 @@ private fun FinanceApp() {
         }
         root.optJSONObject("monthlyCategoryBudgets")?.let { editor.putString("monthly_category_budgets", it.toString()) }
         root.optJSONObject("monthlyCategoryBudgetsByMonth")?.let { editor.putString("monthly_category_budgets_by_month", it.toString()) }
+        root.optJSONObject("learnedTransactionCategories")?.let { editor.putString("learned_transaction_categories", it.toString()) }
+        root.optJSONArray("smsOwnAccountKeys")?.let { values ->
+            editor.putStringSet("sms_own_account_keys", (0 until values.length()).mapNotNull { values.optString(it).takeIf(String::isNotBlank) }.toSet())
+        }
+        root.optJSONArray("deletedSmsTransactionKeys")?.let { values ->
+            editor.putStringSet("sms_deleted_transaction_keys", (0 until values.length()).mapNotNull { values.optString(it).takeIf(String::isNotBlank) }.toSet())
+        }
         prefs.all.keys.filter { key -> key.startsWith("bank_schedule_") || key.startsWith("loan_document_metadata_") || key.startsWith("emi_status_") || key.startsWith("emi_amount_") || key.startsWith("emi_rescheduled_") }.forEach { editor.remove(it) }
         root.optJSONObject("bankSchedules")?.let { schedules ->
             val keys = schedules.keys()
@@ -1268,7 +1277,7 @@ private fun FinanceApp() {
                 }
             }
         }
-        editor.apply()
+        check(editor.commit()) { "Could not persist restored backup data." }
         // The restored SharedPreferences schedule is the compatibility source of truth.
         // Remove old Room rows so a pre-restore schedule cannot override restored loan data.
         financeScope.launch {
